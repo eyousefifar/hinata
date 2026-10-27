@@ -234,3 +234,22 @@ impl ChatEngine for LlamaChatEngine {
     }
 }
 
+
+#[cfg(test)]
+mod splitter_tests {
+    use super::*;
+
+    #[test]
+    fn holds_short_fragments() {
+        let mut s = SentenceSplitter::new();
+        assert_eq!(s.push("Yes. No. "), None); // under 40 chars
+        assert!(s.flush().is_some());
+    }
+
+    #[test]
+    fn releases_sentences() {
+        let mut s = SentenceSplitter::new();
+        let long = "The capital of Japan is Tokyo, a very large city. ";
+        assert_eq!(s.push(long).as_deref(), Some(long.trim()));
+    }
+}
