@@ -1,6 +1,10 @@
 mod agent;
 mod assistant;
-mod engines;
+mod chat;
+mod http;
+mod stt;
+mod tts;
+mod wav;
 mod error;
 mod pipeline;
 mod prompt;
@@ -8,7 +12,9 @@ mod prompt;
 use error::{app_err, AppError};
 
 use agent::RigAgentEngine;
-use engines::{ChatEngine, ChatEvent, KokoroEngine, LlamaChatEngine, ParakeetEngine, SayEngine, ServerStt, ServerSttHandle, SttEngine, TtsEngine};
+use chat::{ChatEngine, ChatEvent, ChatMessage, LlamaChatEngine};
+use stt::{ParakeetEngine, ServerStt, ServerSttHandle, SttEngine, TranscribeResult};
+use tts::{KokoroEngine, SayEngine, TtsEngine};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tauri::State;
@@ -56,7 +62,7 @@ fn raw_pcm(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, AppError> {
 /// transcription never waits for the disk.
 fn save_last_utt(dir: std::path::PathBuf, pcm: Vec<u8>) {
     let kb = pcm.len() / 1024;
-    let wav = engines::with_wav_header(&pcm, 16000);
+    let wav = wav::with_wav_header(&pcm, 16000);
     if std::fs::create_dir_all(&dir).is_ok() {
         let _ = std::fs::write(dir.join("last-utterance.wav"), wav);
     }
@@ -96,7 +102,7 @@ async fn stt_final(
     request: tauri::ipc::Request<'_>,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-) -> Result<engines::TranscribeResult, AppError> {
+) -> Result<TranscribeResult, AppError> {
     let pcm = raw_pcm(&request)?;
     use tauri::Manager as _;
     let dir = app.path().app_data_dir().map_err(|e| AppError::msg("stt", e.to_string()))?;
@@ -113,7 +119,7 @@ async fn stt_final(
 #[tauri::command]
 fn chat(
     user_text: String,
-    history: Vec<engines::ChatMessage>,
+    history: Vec<ChatMessage>,
     on_event: tauri::ipc::Channel<ChatEvent>,
     state: State<AppState>,
 ) -> Result<(), AppError> {
@@ -147,7 +153,7 @@ fn history_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, AppError> 
 }
 
 #[tauri::command]
-async fn history_load(app: tauri::AppHandle) -> Result<Vec<engines::ChatMessage>, AppError> {
+async fn history_load(app: tauri::AppHandle) -> Result<Vec<ChatMessage>, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = history_path(&app)?;
         match std::fs::read(&path) {
@@ -162,11 +168,11 @@ async fn history_load(app: tauri::AppHandle) -> Result<Vec<engines::ChatMessage>
 #[tauri::command]
 async fn history_save(
     app: tauri::AppHandle,
-    history: Vec<engines::ChatMessage>,
+    history: Vec<ChatMessage>,
 ) -> Result<(), AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         // Keep the file bounded: the model only ever sees the last few turns.
-        let trimmed: Vec<engines::ChatMessage> =
+        let trimmed: Vec<ChatMessage> =
             history.iter().rev().take(100).rev().cloned().collect();
         let bytes = serde_json::to_vec(&trimmed).map_err(|e| AppError::new("history", e.into()))?;
         std::fs::write(history_path(&app)?, bytes).map_err(|e| AppError::new("history", e.into()))
@@ -308,12 +314,12 @@ fn selftest_body(
         .stream(&[], &tr.text, Box::new(move |ev| {
             let mut c = sink.lock().unwrap();
             match &ev {
-                engines::ChatEvent::Sentence { text } => {
+                ChatEvent::Sentence { text } => {
                     if c.first_sentence.is_empty() {
                         c.first_sentence = text.clone();
                     }
                 }
-                engines::ChatEvent::Done { first_token_ms: f, .. } => c.first_token_ms = *f,
+                ChatEvent::Done { first_token_ms: f, .. } => c.first_token_ms = *f,
                 _ => {}
             }
         }))

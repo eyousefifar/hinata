@@ -9,7 +9,7 @@
 //!   `Err` (the command layer logs and ignores it),
 //! - on success emit `Done` exactly once, unless the stream was barged in.
 
-use crate::engines::ChatEvent;
+use crate::chat::ChatEvent;
 
 /// One streaming attempt. Returns (first_token_ms, cancelled) — or Err,
 /// which is retryable only while nothing has been spoken.

@@ -7,7 +7,7 @@
 //! Why SearXNG for web search: self-hosted on sixpath, keyless, private.
 
 use crate::assistant::AssistantStore;
-use crate::engines::{runtime, speakable, ChatEngine, ChatEvent, ChatMessage, SentenceSplitter};
+use crate::chat::{runtime, speakable, ChatEngine, ChatEvent, ChatMessage, SentenceSplitter};
 use futures_util::StreamExt;
 use rig::agent::{AgentBuilder, MultiTurnStreamItem};
 use rig::operation::Completion;
@@ -65,7 +65,7 @@ impl WebSearchTool {
             #[serde(default)]
             results: Vec<R>,
         }
-        let resp: SearxResponse = crate::engines::http()
+        let resp: SearxResponse = crate::http::http()
             .get(format!("{}/search", self.base_url))
             .query(&[("q", query), ("format", "json"), ("language", "en")])
             .timeout(std::time::Duration::from_secs(10))
@@ -138,7 +138,7 @@ impl Tool for FetchPageTool {
     }
 
     async fn call(&self, _ctx: &mut ToolContext, args: Self::Args) -> Result<String, ToolFailure> {
-        let html = crate::engines::http()
+        let html = crate::http::http()
             .get(&args.url)
             .timeout(std::time::Duration::from_secs(12))
             .send()
@@ -539,7 +539,7 @@ mod tests {
 #[cfg(test)]
 mod live {
     use super::*;
-    use crate::engines::ChatEvent;
+    use crate::chat::ChatEvent;
 
     #[tokio::test]
     #[ignore = "live: needs tunnels to sixpath (llama.cpp + SearXNG)"]
@@ -1001,7 +1001,7 @@ impl Tool for ListAlarms {
 #[cfg(test)]
 mod live_tool_round {
     use super::*;
-    use crate::engines::ChatEvent;
+    use crate::chat::ChatEvent;
 
     /// ADR-011 acceptance: a day-management request must produce a real
     /// tool call and a written row — the model narrating "I've set an
