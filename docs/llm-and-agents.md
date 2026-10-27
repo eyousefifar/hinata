@@ -73,7 +73,7 @@ providers:
 
 ## Agent coordinator rules (server side)
 
-1. Chat-grade utterances → direct Ollama completion (fast path, no omp).
+1. Chat-grade utterances → direct llama.cpp completion (fast path, no omp).
 2. Work-grade requests ("continue X", "fix Y", anything mentioning a repo or
    file) → `task.create` → one `omp` process per task in the project dir.
 3. Approvals: omp's permission prompt maps to `approval.request`. Default

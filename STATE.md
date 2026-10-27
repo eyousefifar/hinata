@@ -3,7 +3,7 @@
 > Update this file at the end of every work session. Keep it short and factual.
 > Format: status per component, then "known broken", then "next".
 
-Last updated: 2026-10-25 (audio hot-path optimization: raw binary IPC + off-main-thread commands — ADR-010)
+Last updated: 2026-10-27 (architecture optimization pass — ADR-012: one turn pipeline, supervised sidecars, one error boundary; window level normalized; playLoop drain deadlock fixed)
 
 ## Component status
 
@@ -19,7 +19,8 @@ Last updated: 2026-10-25 (audio hot-path optimization: raw binary IPC + off-main
 | Linux TTS measured | **koko stream CUDA: 5 sentences ≈ 0.3 s GPU time** | OpenAI endpoint (`koko openai`) ready for Stage 2; launcher `koko-env.sh` |
 | Kokoro TTS on Mac | **DEFAULT ENGINE — MLX on M4 GPU** | `sidecars/tts-mlx/` (mlx-audio, Kokoro-82M **bf16**, voice `af_heart`, persistent serve process); warm synth **287–628 ms/sentence**; warmup thread at app launch absorbs ~7 s one-time compile. `HINATA_TTS=say` → say fallback; `HINATA_TTS=kokoro-onnx` → old CPU int8 (measured too slow: 2872 ms median e2e) |
 | TTS streaming | **sentence-streaming + prefetch** | sentence N+1 synthesizes while N plays; e2e (Kokoro MLX): **median 900 ms end-of-speech → first audio, 20/20 runs** |
-| Mac app (`app/`) | **MobX refactor (ADR-008) + capsule UI + rig agent** | stores/usecases/chrome per ball law (docs/architecture/layers.md); bun store tests 10/10; rig enable_thinking fix (agent path); selftest 2.0s; voice e2e median 1162 ms 20/20 | 320×520 frameless translucent capsule (normal window level — always-on-top was never an ADR'd decision and was removed 2026-10-27 per user request); single unboxed text flow (no cards); intent router attaches tools only on tool-ish utterances (e2e median **996 ms**, 20/20 — fastest yet); TTS launch race hardened; PTT = click-to-toggle |
+| Mac app (`app/`) | **MobX refactor (ADR-008) + capsule UI + rig agent** | stores/usecases/chrome per ball law (docs/architecture/layers.md); App.tsx invoke-free after 2026-10-27 (usecases own the IPC); bun store tests 12/12; selftest 2.0s; voice e2e median 1162 ms 20/20 | 320×520 frameless translucent capsule (normal window level — always-on-top was never an ADR'd decision and was removed 2026-10-27 per user request); single unboxed text flow (no cards); intent router attaches tools only on tool-ish utterances (e2e median **996 ms**, 20/20 — fastest yet); TTS launch race hardened; PTT = click-to-toggle |
+| Rust core structure (2026-10-27, ADR-012) | **module split + one turn pipeline** | `pipeline::run_turn` = the single turn skeleton (retry-while-silent 250ms/1s, Error event + Err, Done once, never on barge-in) for BOTH engines; `prompt.rs` owns every model-facing word (fixed a literal `Today is {}.` placeholder leaking into the agent preamble); sidecars supervised (kokoro owner thread + channel — no lock across synthesis, 120s caller bound; parakeet claim/ready/wait — spawn+health-wait outside the lock, real GET /health, 60s bound); `AppError` = one IPC boundary error, all turn boundaries logged; modules wav/http/stt/tts/chat/pipeline/prompt/agent/{tools,text,filters}/commands/config/logging, lib.rs wiring-only; 9 store tools via `store_tool!`; playLoop drain deadlock fixed (settled vs drained, regression-tested); registry test walks all of src/; cargo 30+ tests green (SSE table, splitter, wav, pipeline, sidecar stubs, fakes), clippy -D warnings clean |
 | Model server (sixpath) | **running + benchmarked** | pinned CUDA llama.cpp in Docker, Empero Qwen3.8-9B distil, loopback :8091 — ADR-006 |
 | omp on sixpath | **installed + rpc verified** | v18.12.6, provider `llama-server` → :8091 |
 | Assistant day-management | **SQLite + 9 agent tools + alarms + wake word (ADR-009)** | `assistant.rs` (tasks/events/memories/alarms, local SQLite) + rig tools; 20 s alarm scheduler speaks proactively (verified live); wake word ATTEMPTED AND REVERTED (ADR-009: three architectures failed to capture live speech; streaming EOU child produced zero output via IPC feed) — revisit only with server-side streaming partials |
@@ -79,14 +80,16 @@ Last updated: 2026-10-25 (audio hot-path optimization: raw binary IPC + off-main
 
 ## Known broken / pending (user actions only, none block Stage 2)
 
-0. **Relaunch the .app to pick up the audio hot-path build (2026-10-25 18:29)** —
-   the instance running when the build landed is the old binary; quit and
-   reopen `src-tauri/target/release/bundle/macos/hinata.app`, then give the
-   mic one tap (PTT + live partials exercise the new raw-IPC path; needs the
-   usual TCC tap). Optional: `launchctl setenv HINATA_SELFTEST 1` before
-   relaunch to re-run the startup selftest (now opt-in). Release binary
-   12.5 MB (AC < 15 MB; growth vs the 5.25 MB note is rig + bundled sqlite,
-   not this pass).
+0. **Relaunch the .app to pick up the 2026-10-27 architecture build** — quit
+   and reopen `src-tauri/target/release/bundle/macos/hinata.app` (rebuild
+   first: `bun tauri build`; the dmg step fails under automation, the `.app`
+   is fine). This build carries the user-visible fixes: the capsule is a
+   **normal window** (alwaysOnTop removed — it goes behind other apps), the
+   **playLoop drain deadlock** is fixed (replies no longer stick the orb in
+   "speaking"; turns commit and history saves), and every turn boundary now
+   logs to /tmp/hinata-app.log (stt final/partial, chat invoke, engine turn
+   start) so a dead turn is diagnosable. Give the mic one tap after relaunch
+   (PTT + partials; needs the usual TCC tap).
 
 1. **In-app mic test needs a human tap** — two root causes found and fixed:
    (a) TypeError: WKWebView hides `navigator.mediaDevices` without

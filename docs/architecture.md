@@ -60,7 +60,7 @@ flowchart TB
 | Stage | Budget | Notes |
 |---|---|---|
 | Audio frame to STT partial | 150 ms | 24 kHz mono, 100 ms frames |
-| STT final (short utterance) | 150–300 ms | parakeet.cpp 0.6B, Metal on M4 |
+| STT final (short utterance) | 150–300 ms | parakeet.cpp TDT 1.1B q8_0 (default since 2026-10-25), Metal on M4 |
 | LLM first token | 50–500 ms | Qwen3.8 distil on 3080, measured 0.03–0.05 s warm |
 | First sentence complete | +500 ms | ~20 tok/s decode is enough |
 | TTS first audio chunk | 200–400 ms | Kokoro per-sentence, streams |
