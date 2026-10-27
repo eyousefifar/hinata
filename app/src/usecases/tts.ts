@@ -39,7 +39,7 @@ export async function playLoop(sessionId: number): Promise<void> {
   while (sessionStore.sessionId === sessionId) {
     const audio = ttsStore.takeReady();
     if (!audio) {
-      if (ttsStore.drained) break;
+      if (ttsStore.settled) break;
       await new Promise((r) => setTimeout(r, 25));
       continue;
     }

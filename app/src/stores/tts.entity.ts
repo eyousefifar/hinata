@@ -22,9 +22,18 @@ export class TtsQueueEntity {
     makeAutoObservable(this, {}, { autoBind: true });
   }
 
-  /** True when nothing is playing, synthesizing, or waiting. */
+  /** Nothing left to synthesize and no audio waiting; an element may still
+   *  be on the air. This is the only exit playLoop can rely on — `drained`
+   *  requires !playing, and playLoop itself holds `playing` until after its
+   *  exit check, so a drained check inside it can never fire. */
+  get settled(): boolean {
+    return !this.synthBusy && this.pending.length === 0 && this.ready.length === 0;
+  }
+
+  /** True when nothing is playing, synthesizing, or waiting. The commit
+   *  signal for a finished turn. */
   get drained(): boolean {
-    return !this.playing && !this.synthBusy && this.pending.length === 0;
+    return this.settled && !this.playing;
   }
 
   enqueueSentence(text: string): void {

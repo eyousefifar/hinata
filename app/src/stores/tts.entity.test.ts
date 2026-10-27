@@ -17,6 +17,25 @@ describe("TtsQueueEntity", () => {
     expect(t.drained).toBe(false);
   });
 
+  // Regression: playLoop exits on `settled`, never on `drained` — drained
+  // requires !playing and playLoop holds playing=true until after its exit
+  // check, so the old drained check deadlocked the loop in "speaking" and
+  // the turn never committed.
+  test("settled lets playLoop exit while drained waits for playing", () => {
+    const t = new TtsQueueEntity();
+    const a = fakeAudio();
+    t.setPlaying(true); // playLoop is running
+    t.pushReady(a);
+    expect(t.settled).toBe(false); // audio still waiting
+    t.takeReady();
+    t.beginPlaying(a);
+    t.finishPlaying(a);
+    expect(t.settled).toBe(true); // queues empty, synthesis idle — even mid-play
+    expect(t.drained).toBe(false); // …but the turn must not commit yet
+    t.setPlaying(false); // playLoop exited
+    expect(t.drained).toBe(true); // now it commits
+  });
+
   test("stopAll silences current, ready and pending", () => {
     const t = new TtsQueueEntity();
     const a = fakeAudio();
