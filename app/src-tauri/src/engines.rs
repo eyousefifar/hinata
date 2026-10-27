@@ -122,8 +122,6 @@ impl SttEngine for ParakeetEngine {
 pub trait TtsEngine: Send + Sync {
     /// Synthesize one sentence to a 24 kHz WAV file. Returns synth ms.
     fn speak(&self, text: &str, out_path: &str) -> anyhow::Result<u64>;
-    /// Drop any cached process state (barge-in / reset).
-    fn reset(&self) {}
 }
 
 /// macOS `say`: near-instant, native voices. Bootstrap engine (voice.md).
@@ -184,13 +182,32 @@ impl TtsEngine for SayEngine {
     }
 }
 
-/// Kokoro-82M ONNX via the uv-managed python sidecar in `sidecars/tts/`.
-/// The python process stays alive (model load ~0.8 s, synth ~2.3 s per
-/// sentence) and speaks one JSON line per request.
+/// Kokoro-82M via the MLX python sidecar in `sidecars/tts-mlx/`. The
+/// process stays alive (first generation costs a 4–12 s graph compile,
+/// absorbed by the startup warm chain) and speaks one JSON line per
+/// request, matched by id.
+///
+/// The child is owned by a dedicated supervisor thread; callers talk to it
+/// over a channel. Exactly one synthesis runs at a time (the GPU contract)
+/// without holding any lock across it — the old mutex-across-read_line let
+/// a hung sidecar freeze every caller forever. A caller instead gives up
+/// after a bounded wait and the voice path degrades to a clean error.
 pub struct KokoroEngine {
-    pub script_path: String,
-    pub voice: String,
-    proc: Mutex<Option<KokoroProc>>,
+    /// Only handle to the supervisor; dropping it (engine dropped) makes
+    /// the supervisor kill the python process — no orphaned model in RAM.
+    tx: Mutex<std::sync::mpsc::Sender<KokoroJob>>,
+    /// Bound on waiting for one synthesis. Tests shrink it to exercise the
+    /// hung-sidecar path without waiting two minutes.
+    #[cfg(test)]
+    synth_timeout: std::time::Duration,
+}
+
+enum KokoroJob {
+    Synth {
+        text: String,
+        out_path: String,
+        reply: std::sync::mpsc::SyncSender<anyhow::Result<u64>>,
+    },
 }
 
 struct KokoroProc {
@@ -209,90 +226,135 @@ struct KokoroLine {
     error: Option<String>,
 }
 
+/// Bound on one synthesis: cold start is 4–12 s of graph compile, warm is
+/// 0.3–1.5 s; past this the sidecar is considered hung.
+const KOKORO_SYNTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 impl KokoroEngine {
     pub fn new(script_path: String, voice: &str) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let owner_script = script_path.clone();
+        let owner_voice = voice.to_string();
+        std::thread::Builder::new()
+            .name("kokoro-sidecar".into())
+            .spawn(move || kokoro_owner(rx, owner_script, owner_voice))
+            .expect("spawn kokoro supervisor thread");
         Self {
-            script_path,
-            voice: voice.into(),
-            proc: Mutex::new(None),
+            tx: Mutex::new(tx),
+            #[cfg(test)]
+            synth_timeout: KOKORO_SYNTH_TIMEOUT,
         }
     }
 
-    fn spawn(&self) -> anyhow::Result<KokoroProc> {
-        let py = format!(
-            "{}/.venv/bin/python",
-            std::path::Path::new(&self.script_path)
-                .parent()
-                .ok_or_else(|| anyhow::anyhow!("bad script path"))?
-                .display()
-        );
-        let mut child = Command::new(py)
-            .arg(&self.script_path)
-            .arg("--serve")
-            .arg("--voice")
-            .arg(&self.voice)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()?;
-        let stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
-        let stdout = BufReader::new(child.stdout.take().ok_or_else(|| anyhow::anyhow!("no stdout"))?);
-        Ok(KokoroProc { child, stdin, stdout, id: 0 })
+    fn request(&self, text: &str, out_path: &str) -> anyhow::Result<u64> {
+        #[cfg(test)]
+        let timeout = self.synth_timeout;
+        #[cfg(not(test))]
+        let timeout = KOKORO_SYNTH_TIMEOUT;
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        self.tx
+            .lock()
+            .unwrap()
+            .send(KokoroJob::Synth {
+                text: text.into(),
+                out_path: out_path.into(),
+                reply: reply_tx,
+            })
+            .map_err(|_| anyhow::anyhow!("kokoro supervisor stopped"))?;
+        match reply_rx.recv_timeout(timeout) {
+            Ok(r) => r,
+            Err(_) => anyhow::bail!("kokoro synthesis did not finish within {}s", timeout.as_secs()),
+        }
     }
 }
 
 impl TtsEngine for KokoroEngine {
     fn speak(&self, text: &str, out_path: &str) -> anyhow::Result<u64> {
-        let t0 = Instant::now();
-        let mut guard = self.proc.lock().unwrap();
-        if guard.as_mut().map(|p| p.child.try_wait().ok().flatten().is_some()) == Some(true) {
-            *guard = None;
-        }
-        if guard.is_none() {
-            *guard = Some(self.spawn()?);
-        }
-        let p = guard.as_mut().unwrap();
-        p.id += 1;
-        let id = p.id;
-        writeln!(
-            p.stdin,
-            "{}",
-            serde_json::json!({ "id": id, "text": text, "out": out_path })
-        )?;
-        p.stdin.flush()?;
-        // stdout also carries stray library prints — read until the line
-        // for THIS request id arrives.
-        let msg = loop {
-            let mut line = String::new();
-            p.stdout.read_line(&mut line)?;
-            if line.is_empty() {
-                anyhow::bail!("kokoro sidecar died");
-            }
-            match serde_json::from_str::<KokoroLine>(line.trim()) {
-                Ok(m) if m.id == Some(id) => break m,
-                _ => continue,
-            }
-        };
-        if !msg.ok {
-            anyhow::bail!("kokoro error: {}", msg.error.unwrap_or_default());
-        }
-        Ok(t0.elapsed().as_millis() as u64)
-    }
-
-    fn reset(&self) {
-        let mut guard = self.proc.lock().unwrap();
-        if let Some(mut p) = guard.take() {
-            let _ = p.child.kill();
-        }
+        self.request(text, out_path)
     }
 }
 
-// Quitting the app must not orphan the python sidecar (it would keep the
-// loaded model in RAM forever) — the Mutex-held proc is killed on drop.
-impl Drop for KokoroEngine {
-    fn drop(&mut self) {
-        self.reset();
+/// The only thread that touches the child process. Jobs run one at a time;
+/// when every sender is gone (engine dropped) the sidecar is killed.
+fn kokoro_owner(rx: std::sync::mpsc::Receiver<KokoroJob>, script_path: String, voice: String) {
+    let mut proc: Option<KokoroProc> = None;
+    while let Ok(job) = rx.recv() {
+        match job {
+            KokoroJob::Synth { text, out_path, reply } => {
+                let r = kokoro_synth(&mut proc, &script_path, &voice, &text, &out_path);
+                // The requester may have timed out already — fine.
+                let _ = reply.send(r);
+            }
+        }
     }
+    if let Some(mut p) = proc.take() {
+        let _ = p.child.kill();
+    }
+}
+
+fn kokoro_synth(
+    proc: &mut Option<KokoroProc>,
+    script_path: &str,
+    voice: &str,
+    text: &str,
+    out_path: &str,
+) -> anyhow::Result<u64> {
+    let t0 = Instant::now();
+    let dead = proc
+        .as_mut()
+        .map(|p| matches!(p.child.try_wait(), Ok(Some(_))))
+        .unwrap_or(true);
+    if dead {
+        *proc = Some(spawn_kokoro(script_path, voice)?);
+    }
+    let p = proc.as_mut().unwrap();
+    p.id += 1;
+    let id = p.id;
+    writeln!(
+        p.stdin,
+        "{}",
+        serde_json::json!({ "id": id, "text": text, "out": out_path })
+    )?;
+    p.stdin.flush()?;
+    // stdout also carries stray library prints — read until the line
+    // for THIS request id arrives.
+    let msg = loop {
+        let mut line = String::new();
+        p.stdout.read_line(&mut line)?;
+        if line.is_empty() {
+            anyhow::bail!("kokoro sidecar died");
+        }
+        match serde_json::from_str::<KokoroLine>(line.trim()) {
+            Ok(m) if m.id == Some(id) => break m,
+            _ => continue,
+        }
+    };
+    if !msg.ok {
+        anyhow::bail!("kokoro error: {}", msg.error.unwrap_or_default());
+    }
+    Ok(t0.elapsed().as_millis() as u64)
+}
+
+fn spawn_kokoro(script_path: &str, voice: &str) -> anyhow::Result<KokoroProc> {
+    let py = format!(
+        "{}/.venv/bin/python",
+        std::path::Path::new(script_path)
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("bad script path"))?
+            .display()
+    );
+    let mut child = Command::new(py)
+        .arg(script_path)
+        .arg("--serve")
+        .arg("--voice")
+        .arg(voice)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()?;
+    let stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
+    let stdout = BufReader::new(child.stdout.take().ok_or_else(|| anyhow::anyhow!("no stdout"))?);
+    Ok(KokoroProc { child, stdin, stdout, id: 0 })
 }
 
 // ---- Chat ---------------------------------------------------------------
@@ -540,43 +602,126 @@ impl SttEngine for ServerSttHandle {
 /// The model stays resident, so per-turn cost is one HTTP round trip —
 /// no process spawn + model load. Also enables live partials: the UI can
 /// post the growing buffer while the user is still speaking.
+///
+/// The spawn + health wait runs OUTSIDE the state lock: the old code held
+/// the mutex across up to 15 s of cold start, serializing every partial
+/// and final behind it. Concurrent callers either get the healthy server
+/// or wait (bounded) on the single in-flight start.
 pub struct ServerStt {
     pub port: u16,
     pub cli_path: String,
     pub model_path: String,
-    child: Mutex<Option<Child>>,
+    state: Mutex<SttSupervisor>,
+}
+
+struct SttSupervisor {
+    child: Option<Child>,
+    /// The server answered /health (it binds only after the model is
+    /// resident, so this means "ready to transcribe").
+    ready: bool,
+    /// One thread owns the current spawn+health wait; others wait on it.
+    starting: bool,
+}
+
+/// Cold start = process spawn + 1.1B model load, measured ~5–15 s; past
+/// this the spawn is treated as failed and killed.
+const STT_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+enum StartClaim {
+    Ready,
+    /// This thread owns the cold start (runs outside any lock).
+    Claimed,
+    /// Another thread is starting the server; wait for its outcome.
+    Waiting,
 }
 
 impl ServerStt {
-    fn ensure_running(&self) -> anyhow::Result<()> {
-        let mut guard = self.child.lock().unwrap();
-        let alive = guard
-            .as_mut()
-            .and_then(|c| c.try_wait().ok().flatten())
-            .map(|_| false)
-            .unwrap_or(true);
-        if guard.is_some() && alive {
-            return Ok(());
+    fn claim(&self) -> StartClaim {
+        let mut s = self.state.lock().unwrap();
+        if s.ready && s.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+            return StartClaim::Ready;
         }
-        let _ = guard.take();
-        let child = Command::new(&self.cli_path)
+        if s.starting {
+            return StartClaim::Waiting;
+        }
+        s.starting = true;
+        s.ready = false;
+        if let Some(mut c) = s.child.take() {
+            let _ = c.kill();
+        }
+        StartClaim::Claimed
+    }
+
+    fn ensure_running(&self) -> anyhow::Result<()> {
+        match self.claim() {
+            StartClaim::Ready => Ok(()),
+            StartClaim::Claimed => {
+                let outcome = self.spawn_and_wait();
+                let mut s = self.state.lock().unwrap();
+                s.starting = false;
+                match outcome {
+                    Ok(child) => {
+                        s.child = Some(child);
+                        s.ready = true;
+                        Ok(())
+                    }
+                    Err(e) => {
+                        s.ready = false;
+                        Err(e)
+                    }
+                }
+            }
+            StartClaim::Waiting => {
+                let deadline = Instant::now() + STT_START_TIMEOUT;
+                loop {
+                    {
+                        let s = self.state.lock().unwrap();
+                        if s.ready {
+                            return Ok(());
+                        }
+                        if !s.starting {
+                            anyhow::bail!("parakeet-server failed to start (another thread's attempt)");
+                        }
+                    }
+                    if Instant::now() > deadline {
+                        anyhow::bail!("parakeet-server start timed out");
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+            }
+        }
+    }
+
+    /// Spawn the server and poll /health until it responds. Runs with no
+    /// lock held; the caller installs the result under the lock.
+    fn spawn_and_wait(&self) -> anyhow::Result<Child> {
+        let mut child = Command::new(&self.cli_path)
             .args([
                 "--model", &self.model_path,
                 "--host", "127.0.0.1",
                 "--port", &self.port.to_string(),
             ])
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .spawn()?;
-        *guard = Some(child);
-        // Wait for /health (first spawn loads the model: up to ~15 s).
-        for _ in 0..60 {
-            if std::net::TcpStream::connect(("127.0.0.1", self.port)).is_ok() {
-                return Ok(());
+        let deadline = Instant::now() + STT_START_TIMEOUT;
+        loop {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                anyhow::bail!("parakeet-server exited during startup");
+            }
+            if get_healthy(self.port) {
+                return Ok(child);
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                anyhow::bail!(
+                    "parakeet-server not healthy on {} within {}s",
+                    self.port,
+                    STT_START_TIMEOUT.as_secs()
+                );
             }
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
-        anyhow::bail!("parakeet-server did not come up on {}", self.port);
     }
 
     /// Post a complete WAV. Takes the buffer by value: callers already own
@@ -605,7 +750,12 @@ impl ServerStt {
 
 impl ServerStt {
     pub fn new(port: u16, cli_path: String, model_path: String) -> Self {
-        Self { port, cli_path, model_path, child: Mutex::new(None) }
+        Self {
+            port,
+            cli_path,
+            model_path,
+            state: Mutex::new(SttSupervisor { child: None, ready: false, starting: false }),
+        }
     }
 
     /// Spawn the server and wait for its model to be ready.
@@ -642,8 +792,221 @@ impl SttEngine for ServerStt {
 
 impl Drop for ServerStt {
     fn drop(&mut self) {
-        if let Some(mut c) = self.child.lock().unwrap().take() {
+        if let Some(mut c) = self.state.lock().unwrap().child.take() {
             let _ = c.kill();
         }
+    }
+}
+
+/// GET /health. The server binds its port only AFTER the model is resident
+/// (parakeet-server main.cpp: Model::load precedes svr.listen), so a 200
+/// means ready to transcribe — a bare TCP connect also worked but only by
+/// accident of that ordering; this matches what the code claims.
+fn get_healthy(port: u16) -> bool {
+    http_blocking()
+        .get(format!("http://127.0.0.1:{port}/health"))
+        .timeout(std::time::Duration::from_millis(500))
+        .send()
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod sidecar_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A free loopback port (bind-and-release; a rare collision just means
+    /// the stub fails to bind and the test fails loudly).
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    fn tmpdir(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("hinata-sidecar-test-{tag}-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A stub kokoro sidecar: the engine takes the SCRIPT path and derives
+    /// `<parent>/.venv/bin/python`, so the fixture builds that shape around
+    /// a tiny sh wrapper (a symlink to /usr/bin/python3 would make the CLT
+    /// shim dispatch on the name `python` and refuse to run).
+    fn kokoro_fixture(tag: &str, body: &str) -> (KokoroEngine, std::path::PathBuf) {
+        let dir = tmpdir(tag);
+        let venv_bin = dir.join(".venv/bin");
+        std::fs::create_dir_all(&venv_bin).unwrap();
+        let py = venv_bin.join("python");
+        std::fs::write(&py, "#!/bin/sh\nexec python3 \"$@\"\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let script = dir.join("speak_mlx_stub.py");
+        std::fs::write(&script, body).unwrap();
+        (KokoroEngine::new(script.to_string_lossy().into(), "af_heart"), dir)
+    }
+
+    const KOKORO_OK: &str = r#"
+import sys, json, time, os
+for line in sys.stdin:
+    req = json.loads(line)
+    time.sleep(float(os.environ.get("STUB_DELAY", "0.05")))
+    with open(req["out"], "wb") as f:
+        f.write(b"RIFFstub")
+    print(json.dumps({"id": req["id"], "ok": True}), flush=True)
+"#;
+
+    /// Synthesis then dies without answering, on every request.
+    const KOKORO_DIES: &str = r#"
+import sys, json
+for line in sys.stdin:
+    json.loads(line)
+    sys.exit(3)
+"#;
+
+    #[test]
+    fn kokoro_synthesizes_via_the_owner_thread() {
+        let (engine, dir) = kokoro_fixture("ok", KOKORO_OK);
+        let out = dir.join("out.wav");
+        let ms = engine
+            .speak("hello", &out.to_string_lossy())
+            .expect("synth ok");
+        assert!(ms < 10_000);
+        assert_eq!(std::fs::read(&out).unwrap(), b"RIFFstub");
+        // Second request reuses the live sidecar (stub has no respawn
+        // marker; success is the assertion — a respawn would also pass,
+        // the die test below covers that path).
+        engine.speak("again", &out.to_string_lossy()).unwrap();
+    }
+
+    #[test]
+    fn kokoro_respawns_after_mid_request_death() {
+        let (engine, dir) = kokoro_fixture("die", KOKORO_DIES);
+        let out = dir.join("out.wav");
+        assert!(engine.speak("hello", &out.to_string_lossy()).is_err());
+        // The supervisor noticed the death and spawned a fresh sidecar —
+        // but this stub dies every time, so the retry must ALSO surface a
+        // clean error, not hang. Bounded by the caller timeout either way.
+        let t0 = Instant::now();
+        assert!(engine.speak("hello", &out.to_string_lossy()).is_err());
+        assert!(t0.elapsed() < Duration::from_secs(30), "error must be prompt");
+    }
+
+    #[test]
+    fn kokoro_hung_sidecar_times_out_instead_of_freezing_forever() {
+        let never = r#"
+import sys, json, time
+for line in sys.stdin:
+    json.loads(line)
+    time.sleep(600)
+"#;
+        let (mut engine, dir) = kokoro_fixture("hang", never);
+        // Shrink the caller wait: this constructor knob exists for tests.
+        engine.synth_timeout = Duration::from_secs(1);
+        let out = dir.join("out.wav");
+        let t0 = Instant::now();
+        let err = engine.speak("hello", &out.to_string_lossy()).unwrap_err();
+        assert!(t0.elapsed() < Duration::from_secs(5), "timeout must bound the wait");
+        assert!(err.to_string().contains("did not finish"), "got: {err}");
+    }
+
+    /// A stub parakeet-server: answers GET /health and POST transcriptions.
+    /// Writes `<model>.started` so tests can count spawns.
+    fn parakeet_fixture(tag: &str) -> (ServerStt, std::path::PathBuf) {
+        let dir = tmpdir(tag);
+        let script = dir.join("parakeet_stub.py");
+        std::fs::write(
+            &script,
+            r#"#!/usr/bin/env python3
+import sys, json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+args = sys.argv[1:]
+port = int(args[args.index("--port") + 1])
+model = args[args.index("--model") + 1]
+open(model + ".started", "w").write("1")
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/health":
+            body = b'{"status":"ok"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        self.rfile.read(n)
+        body = b"stub transcript"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+HTTPServer(("127.0.0.1", port), H).serve_forever()
+"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let model = dir.join("stub-model.gguf");
+        std::fs::write(&model, b"stub").unwrap();
+        (
+            ServerStt::new(
+                free_port(),
+                script.to_string_lossy().into(),
+                model.to_string_lossy().into(),
+            ),
+            dir,
+        )
+    }
+
+    fn started_spawns(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".started"))
+            .count()
+    }
+
+    #[test]
+    fn parakeet_spawns_once_and_transcribes() {
+        let (stt, dir) = parakeet_fixture("single");
+        let r = stt.transcribe_pcm(&[0u8; 1600]).expect("transcribe");
+        assert_eq!(r.text, "stub transcript");
+        // Second turn: fast path, no new spawn.
+        stt.transcribe_pcm(&[0u8; 1600]).unwrap();
+        assert_eq!(started_spawns(&dir), 1, "a live server must not respawn");
+    }
+
+    #[test]
+    fn parakeet_concurrent_callers_spawn_one_server() {
+        let (stt, dir) = parakeet_fixture("concurrent");
+        let dir = std::sync::Arc::new(dir);
+        let stt = std::sync::Arc::new(stt);
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let stt = stt.clone();
+            handles.push(std::thread::spawn(move || {
+                stt.transcribe_pcm(&[0u8; 1600]).expect("transcribe");
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(started_spawns(&dir), 1, "exactly one cold start");
     }
 }
