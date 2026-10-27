@@ -493,14 +493,14 @@ impl ChatEngine for LlamaChatEngine {
         &self,
         history: &[ChatMessage],
         user_text: &str,
-        mut on_event: Box<dyn FnMut(ChatEvent) + Send>,
+        on_event: Box<dyn FnMut(ChatEvent) + Send>,
     ) -> anyhow::Result<()> {
         let t0 = Instant::now();
         self.cancel
             .store(false, std::sync::atomic::Ordering::Relaxed);
         let mut messages = vec![serde_json::json!({
             "role": "system",
-            "content": "You are Hinata, a voice assistant and a warm presence. Your replies are spoken aloud: one or two short sentences, plain text, no markdown, no lists, no emoji. You remember earlier turns from the conversation you are given."
+            "content": crate::prompt::chat_system()
         })];
         for m in history {
             messages.push(serde_json::json!({ "role": m.role, "content": m.content }));
@@ -515,50 +515,9 @@ impl ChatEngine for LlamaChatEngine {
             // before the first word of content — fatal for the 2.5 s budget).
             "chat_template_kwargs": { "enable_thinking": false }
         });
-        // Transport blips (a stale pooled keep-alive socket whose tunnel
-        // channel died, a brief Wi-Fi stall) fail the request instantly
-        // while the tunnel itself is fine. Retries with backoff while
-        // nothing has been spoken — measured stalls run 1–3 s, so one
-        // 250 ms retry is not enough — and can never double-speak.
-        let spoke = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        crate::app_log("[chat] turn start");
-        let backoff = [250u64, 1000];
-        let mut attempt = 0;
-        let outcome = loop {
-            let flag = spoke.clone();
-            let mut proxy = |ev: ChatEvent| {
-                if matches!(ev, ChatEvent::Delta { .. } | ChatEvent::Sentence { .. }) {
-                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-                on_event(ev);
-            };
-            match self.stream_once(&body, t0, &mut proxy) {
-                ok @ Ok(_) => break ok,
-                Err(e)
-                    if attempt < backoff.len()
-                        && !spoke.load(std::sync::atomic::Ordering::Relaxed) =>
-                {
-                    let wait = backoff[attempt];
-                    crate::app_log(&format!(
-                        "[chat] transport error before speech — retrying in {wait}ms: {e:#}"
-                    ));
-                    std::thread::sleep(std::time::Duration::from_millis(wait));
-                    attempt += 1;
-                }
-                Err(e) => {
-                    crate::app_log(&format!("[chat] turn failed: {e:#}"));
-                    break Err(e);
-                }
-            }
-        };
-        let (first_token_ms, cancelled) = outcome?;
-        if !cancelled {
-            on_event(ChatEvent::Done {
-                elapsed_ms: t0.elapsed().as_millis() as u64,
-                first_token_ms,
-            });
-        }
-        Ok(())
+        crate::pipeline::run_turn("chat", t0, &mut |sink| {
+            self.stream_once(&body, t0, sink)
+        }, on_event)
     }
 }
 

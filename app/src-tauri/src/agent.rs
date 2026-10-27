@@ -24,18 +24,10 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc as StdArc;
 use std::time::Instant;
 
-// System prompt v2 (ADR-011). Measured on the distil: the old prompt's
+// System prompt lives in prompt.rs (one source for both engines). It is
+// ADR-011 prompt v2: tool-forward, no id read-back — the old prompt's
 // "otherwise answer directly" + "say the item id when you create one"
-// suppressed tool calls — the model narrated actions and hallucinated item
-// ids ("alarm ID 1001") instead of calling set_alarm (0/5 tool calls; with
-// tool_choice Required, 2/2 with clean ISO-8601 arguments). Tool-forward
-// wording, no id read-back, spoken-reply rules kept.
-const SYSTEM: &str = "You are Hinata, a voice assistant and a warm presence. \
-Your replies are spoken aloud: one or two short sentences, plain text, no markdown, no lists, no emoji. \
-Tasks, events, alarms and saved facts must go through their tools: call the tool, then answer from its \
-result — never claim an action worked without a tool result. \
-Search the web when the answer needs current information. \
-Today is {}.";
+// suppressed tool calls (0/5; with tool_choice Required, clean arguments).
 
 // ---- tools ----------------------------------------------------------------
 
@@ -346,7 +338,7 @@ impl ChatEngine for RigAgentEngine {
         &self,
         history: &[ChatMessage],
         user_text: &str,
-        mut on_event: Box<dyn FnMut(ChatEvent) + Send>,
+        on_event: Box<dyn FnMut(ChatEvent) + Send>,
     ) -> anyhow::Result<()> {
         let t0 = Instant::now();
         self.cancel.store(false, Ordering::Relaxed);
@@ -357,9 +349,8 @@ impl ChatEngine for RigAgentEngine {
         }
         prompt.push_str(&format!("user: {user_text}"));
 
-        let preamble = format!(
-            "{SYSTEM}\nToday is {}.",
-            Local::now().format("%A %Y-%m-%d %H:%M %Z")
+        let preamble = crate::prompt::agent_preamble(
+            &Local::now().format("%A %Y-%m-%d %H:%M %Z").to_string(),
         );
         let mut builder = AgentBuilder::new(self.model.clone())
             .preamble(preamble)
@@ -396,52 +387,21 @@ impl ChatEngine for RigAgentEngine {
         }
         let agent = builder.max_tokens(500).build();
 
-        // Retries with backoff while nothing has been spoken — a transient
-        // transport blip (stale tunnel socket, Wi-Fi stall) must not cost
-        // the user their turn (engines.rs has the same guard).
-        crate::app_log("[agent] turn start");
-        let backoff = [250u64, 1000];
-        let mut attempt = 0;
-        let (first, _spoke, err) = loop {
-            let (first, spoke, err) = self.agent_turn(&agent, &prompt, t0, &mut on_event);
-            match err {
-                Some(ref e) if attempt < backoff.len() && !spoke => {
-                    let wait = backoff[attempt];
-                    crate::app_log(&format!(
-                        "[agent] transport error before speech — retrying in {wait}ms: {e:#}"
-                    ));
-                    std::thread::sleep(std::time::Duration::from_millis(wait));
-                    attempt += 1;
-                }
-                Some(ref e) => {
-                    crate::app_log(&format!("[agent] turn failed: {e:#}"));
-                    break (first, spoke, err);
-                }
-                None => break (first, spoke, err),
-            }
-        };
-
-        if let Some(message) = err {
-            on_event(ChatEvent::Error { message });
-            return Ok(());
-        }
-        on_event(ChatEvent::Done {
-            elapsed_ms: t0.elapsed().as_millis() as u64,
-            first_token_ms: first.unwrap_or(0),
-        });
-        Ok(())
+        crate::pipeline::run_turn("agent", t0, &mut |sink| {
+            self.agent_turn(&agent, &prompt, t0, sink)
+        }, on_event)
     }
 }
 
 impl RigAgentEngine {
-    /// One agent attempt. Returns (first_token_ms, spoke, error).
+    /// One agent attempt: (first_token_ms, cancelled).
     fn agent_turn(
         &self,
         agent: &rig::agent::Agent,
         prompt: &str,
         t0: Instant,
         on_event: &mut dyn FnMut(ChatEvent),
-    ) -> (Option<u64>, bool, Option<String>) {
+    ) -> anyhow::Result<(u64, bool)> {
         let mut think = ThinkFilter::new();
         // The distil occasionally loops and re-streams an identical
         // sentence; speaking it once per turn is the contract.
@@ -517,9 +477,9 @@ impl RigAgentEngine {
             Some(Ok(()))
         });
         match run {
-            None => (first, spoke, None), // barged in
-            Some(Ok(())) => (first, spoke, None),
-            Some(Err(e)) => (first, spoke, Some(e.to_string())),
+            None => Ok((first.unwrap_or(0), true)), // barged in
+            Some(Ok(())) => Ok((first.unwrap_or(0), false)),
+            Some(Err(e)) => Err(anyhow::anyhow!(e)),
         }
     }
 }
@@ -543,7 +503,7 @@ mod tests {
     fn splitter_holds_short_fragments() {
         let mut s = SentenceSplitter::new();
         assert_eq!(s.push("Yes. No. "), None); // under 40 chars
-        assert_eq!(s.flush().is_some(), true);
+        assert!(s.flush().is_some());
     }
 
     #[test]
@@ -597,25 +557,11 @@ mod live {
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let sink = events.clone();
-        let on_event = Box::new(move |ev: ChatEvent| {
-            let line = match &ev {
-                ChatEvent::Delta { text } => format!("delta+{}", text.chars().count()),
-                ChatEvent::Sentence { text } => format!("sentence {text:?}"),
-                ChatEvent::ToolStarted { name } => format!("tool_started {name}"),
-                ChatEvent::ToolResult { name, summary } => format!("tool_result {name}: {summary}"),
-                ChatEvent::Error { message } => format!("error {message}"),
-                ChatEvent::Done { elapsed_ms, first_token_ms } => {
-                    format!("done elapsed={elapsed_ms}ms first_token={first_token_ms}ms")
-                }
-            };
-            sink.lock().unwrap().push(line);
-        });
         let history = [ChatMessage { role: "user".into(), content: "hi".into() }];
         // The app calls stream() from a plain thread (never inside a tokio
         // runtime) — mirror that here.
         let prompt = "Search the web for the latest stable Rust version, then tell me the version number.";
-        let result = {
+        {
             let events = events.clone();
             let on_event = Box::new(move |ev: ChatEvent| {
                 let line = match &ev {
@@ -636,9 +582,8 @@ mod live {
                 engine.stream(&history, prompt, on_event).expect("agent run")
             })
             .join()
-            .expect("thread")
-        };
-        result;
+            .expect("thread");
+        }
         let log = events.lock().unwrap().clone();
         for line in &log {
             println!("{line}");

@@ -1,6 +1,8 @@
 mod agent;
 mod assistant;
 mod engines;
+mod pipeline;
+mod prompt;
 
 use agent::RigAgentEngine;
 use engines::{ChatEngine, ChatEvent, KokoroEngine, LlamaChatEngine, ParakeetEngine, SayEngine, ServerStt, ServerSttHandle, SttEngine, TtsEngine};

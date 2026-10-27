@@ -327,7 +327,7 @@ impl AssistantStore {
                     let mut next = due_at + step;
                     // skip past occurrences for repeating alarms
                     while next <= now {
-                        next = next + step;
+                        next += step;
                     }
                     conn.execute(
                         "INSERT INTO alarms (fire_at, message, repeat, status, created_at) VALUES (?1, ?2, ?3, 'armed', ?4)",
