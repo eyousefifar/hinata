@@ -68,7 +68,16 @@ async fn stt_partial(
     let pcm = raw_pcm(&request)?;
     let stt = state.stt.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        stt.transcribe_pcm(&pcm).map(|r| r.text).unwrap_or_default()
+        // Partials are best-effort, but never silently: a persistent
+        // sidecar failure would otherwise show up as "no live transcript"
+        // with nothing in the log.
+        match stt.transcribe_pcm(&pcm) {
+            Ok(r) => r.text,
+            Err(e) => {
+                crate::app_log(&format!("[stt] partial failed: {e:#}"));
+                String::new()
+            }
+        }
     })
     .await
     .map_err(|e| e.to_string())
@@ -89,8 +98,15 @@ async fn stt_final(
     let pcm_for_diag = pcm.clone();
     std::thread::spawn(move || save_last_utt(dir, pcm_for_diag));
     let stt = state.stt.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        stt.transcribe_pcm(&pcm).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || match stt.transcribe_pcm(&pcm) {
+        Ok(r) => {
+            app_log(&format!("[stt] final {:?} in {}ms", r.text, r.elapsed_ms));
+            Ok(r)
+        }
+        Err(e) => {
+            app_log(&format!("[stt] final failed: {e:#}"));
+            Err(e.to_string())
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -103,6 +119,13 @@ fn chat(
     on_event: tauri::ipc::Channel<ChatEvent>,
     state: State<AppState>,
 ) -> Result<(), String> {
+    // Proof the IPC crossing happened; the engine logs its own turn start
+    // next. A gap between these two lines means the engine thread died.
+    app_log(&format!(
+        "[chat] invoke ({} chars, {} history turns)",
+        user_text.len(),
+        history.len()
+    ));
     let engine = state.chat.clone();
     std::thread::spawn(move || {
         let _ = engine.stream(&history, &user_text, Box::new(move |ev| {

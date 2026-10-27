@@ -64,9 +64,13 @@ export function sendTurn(userText: string): void {
         break;
     }
   };
-  void invoke("chat", {
-    userText,
-    history: historyStore.recent,
-    onEvent: channel,
-  });
+  // A rejection here used to vanish (`void`) — the turn died with no UI
+  // error and nothing in the log.
+  invoke("chat", { userText, history: historyStore.recent, onEvent: channel }).catch(
+    (e) => {
+      invoke("log_line", { msg: `[chat] invoke failed: ${e}` }).catch(() => {});
+      runInAction(() => sessionStore.setError(String(e)));
+      sessionStore.setPhase("idle");
+    },
+  );
 }
