@@ -1,8 +1,11 @@
 mod agent;
 mod assistant;
 mod engines;
+mod error;
 mod pipeline;
 mod prompt;
+
+use error::{app_err, AppError};
 
 use agent::RigAgentEngine;
 use engines::{ChatEngine, ChatEvent, KokoroEngine, LlamaChatEngine, ParakeetEngine, SayEngine, ServerStt, ServerSttHandle, SttEngine, TtsEngine};
@@ -41,10 +44,10 @@ fn temp_wav(label: &str) -> String {
 
 /// The raw PCM body of a binary invoke (16 kHz mono i16 from the capture
 /// worklet). One clone hands the bytes to the blocking pool.
-fn raw_pcm(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, String> {
+fn raw_pcm(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, AppError> {
     match request.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes.clone()),
-        _ => Err("expected raw bytes body".into()),
+        _ => Err(AppError::msg("stt", "expected raw bytes body")),
     }
 }
 
@@ -66,7 +69,7 @@ fn save_last_utt(dir: std::path::PathBuf, pcm: Vec<u8>) {
 async fn stt_partial(
     request: tauri::ipc::Request<'_>,
     state: State<'_, AppState>,
-) -> Result<String, String> {
+) -> Result<String, AppError> {
     let pcm = raw_pcm(&request)?;
     let stt = state.stt.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -82,7 +85,7 @@ async fn stt_partial(
         }
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| AppError::new("stt", anyhow::Error::msg(e)))
 }
 
 /// Final utterance: raw PCM in → transcript out. The diagnostic
@@ -93,25 +96,18 @@ async fn stt_final(
     request: tauri::ipc::Request<'_>,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-) -> Result<engines::TranscribeResult, String> {
+) -> Result<engines::TranscribeResult, AppError> {
     let pcm = raw_pcm(&request)?;
     use tauri::Manager as _;
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let dir = app.path().app_data_dir().map_err(|e| AppError::msg("stt", e.to_string()))?;
     let pcm_for_diag = pcm.clone();
     std::thread::spawn(move || save_last_utt(dir, pcm_for_diag));
     let stt = state.stt.clone();
-    tauri::async_runtime::spawn_blocking(move || match stt.transcribe_pcm(&pcm) {
-        Ok(r) => {
-            app_log(&format!("[stt] final {:?} in {}ms", r.text, r.elapsed_ms));
-            Ok(r)
-        }
-        Err(e) => {
-            app_log(&format!("[stt] final failed: {e:#}"));
-            Err(e.to_string())
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || stt.transcribe_pcm(&pcm))
+        .await
+        .map_err(|e| AppError::new("stt", anyhow::Error::msg(e)))?
+        .inspect(|r| app_log(&format!("[stt] final {:?} in {}ms", r.text, r.elapsed_ms)))
+        .map_err(app_err("stt"))
 }
 
 #[tauri::command]
@@ -120,7 +116,7 @@ fn chat(
     history: Vec<engines::ChatMessage>,
     on_event: tauri::ipc::Channel<ChatEvent>,
     state: State<AppState>,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     // Proof the IPC crossing happened; the engine logs its own turn start
     // next. A gap between these two lines means the engine thread died.
     app_log(&format!(
@@ -140,37 +136,43 @@ fn chat(
 
 // ---- Conversation history (the app-level "memory") -----------------------
 
-fn history_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+fn history_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, AppError> {
     use tauri::Manager as _;
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| AppError::msg("history", e.to_string()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| AppError::new("history", e.into()))?;
     Ok(dir.join("history.json"))
 }
 
 #[tauri::command]
-async fn history_load(app: tauri::AppHandle) -> Result<Vec<engines::ChatMessage>, String> {
+async fn history_load(app: tauri::AppHandle) -> Result<Vec<engines::ChatMessage>, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = history_path(&app)?;
         match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| AppError::new("history", e.into())),
             Err(_) => Ok(Vec::new()),
         }
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| AppError::new("history", anyhow::Error::msg(e)))?
 }
 
 #[tauri::command]
-async fn history_save(app: tauri::AppHandle, history: Vec<engines::ChatMessage>) -> Result<(), String> {
+async fn history_save(
+    app: tauri::AppHandle,
+    history: Vec<engines::ChatMessage>,
+) -> Result<(), AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         // Keep the file bounded: the model only ever sees the last few turns.
         let trimmed: Vec<engines::ChatMessage> =
             history.iter().rev().take(100).rev().cloned().collect();
-        let bytes = serde_json::to_vec(&trimmed).map_err(|e| e.to_string())?;
-        std::fs::write(history_path(&app)?, bytes).map_err(|e| e.to_string())
+        let bytes = serde_json::to_vec(&trimmed).map_err(|e| AppError::new("history", e.into()))?;
+        std::fs::write(history_path(&app)?, bytes).map_err(|e| AppError::new("history", e.into()))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| AppError::new("history", anyhow::Error::msg(e)))?
 }
 
 #[tauri::command]
@@ -186,18 +188,31 @@ fn chat_cancel(state: State<AppState>) {
 /// Synthesize one sentence → raw WAV bytes over the IPC (no base64, no
 /// data-URL on the webview side). Timings go to the app log.
 #[tauri::command]
-async fn tts_speak(text: String, state: State<'_, AppState>) -> Result<tauri::ipc::Response, String> {
+async fn tts_speak(
+    app: tauri::AppHandle,
+    text: String,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, AppError> {
+    use tauri::Manager as _;
     let tts = state.tts.clone();
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| AppError::msg("tts", e.to_string()))?;
     tauri::async_runtime::spawn_blocking(move || {
-        let path = temp_wav("tts");
-        let synth_ms = tts.speak(&text, &path).map_err(|e| e.to_string())?;
-        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&path);
+        // One reused file per app: synth → read → overwritten next time.
+        // No unique /tmp names churning per sentence, no delete round trip.
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("tts-turn.wav");
+        let synth_ms = tts
+            .speak(&text, &path.to_string_lossy())
+            .map_err(app_err("tts"))?;
+        let bytes = std::fs::read(&path).map_err(|e| AppError::new("tts", e.into()))?;
         app_log(&format!("[tts] {synth_ms}ms {} bytes", bytes.len()));
         Ok(tauri::ipc::Response::new(bytes))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| AppError::new("tts", anyhow::Error::msg(e)))?
 }
 
 static WARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -237,7 +252,7 @@ fn log_line(msg: String) {
 /// → TTS. Opt-in (`HINATA_SELFTEST=1`) so ordinary launches don't burn the
 /// GPU right after warmup; the report also goes to /tmp/hinata-app.log.
 #[tauri::command]
-async fn selftest(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+async fn selftest(state: State<'_, AppState>) -> Result<Vec<String>, AppError> {
     if std::env::var("HINATA_SELFTEST").as_deref() != Ok("1") {
         app_log("[selftest] skipped (set HINATA_SELFTEST=1)");
         return Ok(vec!["selftest skipped (HINATA_SELFTEST=1 to run)".into()]);
@@ -247,7 +262,8 @@ async fn selftest(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let chat = state.chat.clone();
     tauri::async_runtime::spawn_blocking(move || selftest_body(stt, tts, chat))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| AppError::new("selftest", anyhow::Error::msg(e)))?
+        .map_err(|e| AppError::msg("selftest", e))
 }
 
 fn selftest_body(
@@ -521,36 +537,56 @@ mod command_registry_tests {
     /// Every `#[tauri::command]` fn must appear in the generate_handler list.
     /// Catches the "Command not found" class of bug at test time — this has
     /// shipped twice before (write_last_utt, stt_partial).
+    ///
+    /// Scans EVERY .rs file under src/ at test time (no list to forget to
+    /// update when commands move between modules).
     #[test]
     fn every_command_is_registered() {
-        let src = include_str!("lib.rs");
-        let mut commands = Vec::new();
-        let mut expect_fn = false;
-        for line in src.lines() {
-            let line = line.trim();
-            if line == "#[tauri::command]" {
-                expect_fn = true;
-                continue;
-            }
-            if expect_fn {
-                // commands may be sync (`fn`) or async (`async fn`)
-                let line = line.strip_prefix("async ").unwrap_or(line);
-                if let Some(rest) = line.strip_prefix("fn ") {
-                    let name: String = rest
-                        .chars()
-                        .take_while(|c| c.is_alphanumeric() || *c == '_')
-                        .collect();
-                    if !name.is_empty() {
-                        commands.push(name);
-                    }
-                    expect_fn = false;
-                } else if !line.is_empty() && !line.starts_with("//") {
-                    expect_fn = false;
+        fn collect_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("src dir readable") {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    collect_rs(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
                 }
             }
         }
-        assert!(!commands.is_empty(), "no commands found — parser rot");
-        let handler = src
+        let mut files = Vec::new();
+        collect_rs(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        assert!(files.len() >= 5, "src walk found too few files — walk rot");
+
+        let lib_src = include_str!("lib.rs");
+        let mut commands = Vec::new();
+        for file in &files {
+            let src = std::fs::read_to_string(file).expect("read source");
+            let mut expect_fn = false;
+            for line in src.lines() {
+                let line = line.trim();
+                if line == "#[tauri::command]" {
+                    expect_fn = true;
+                    continue;
+                }
+                if expect_fn {
+                    // commands may be sync (`fn`) or async (`async fn`)
+                    let line = line.strip_prefix("async ").unwrap_or(line);
+                    if let Some(rest) = line.strip_prefix("fn ") {
+                        let name: String = rest
+                            .chars()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_')
+                            .collect();
+                        if !name.is_empty() {
+                            commands.push(name);
+                        }
+                        expect_fn = false;
+                    } else if !line.is_empty() && !line.starts_with("//") {
+                        expect_fn = false;
+                    }
+                }
+            }
+        }
+        assert!(commands.len() >= 9, "expected the known commands — parser rot");
+        let handler = lib_src
             .split("generate_handler!")
             .nth(1)
             .expect("generate_handler list");
