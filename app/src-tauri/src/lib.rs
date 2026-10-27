@@ -8,6 +8,8 @@ mod chat;
 mod commands;
 mod config;
 mod error;
+#[cfg(test)]
+mod fakes;
 mod http;
 mod logging;
 mod pipeline;
@@ -263,7 +265,11 @@ mod command_registry_tests {
                     continue;
                 }
                 if expect_fn {
-                    // commands may be sync (`fn`) or async (`async fn`)
+                    // commands may be sync or async, bare or `pub(crate)`
+                    let line = line
+                        .strip_prefix("pub(crate) ")
+                        .or_else(|| line.strip_prefix("pub "))
+                        .unwrap_or(line);
                     let line = line.strip_prefix("async ").unwrap_or(line);
                     if let Some(rest) = line.strip_prefix("fn ") {
                         let name: String = rest

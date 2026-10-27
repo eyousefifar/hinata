@@ -253,3 +253,39 @@ mod splitter_tests {
         assert_eq!(s.push(long).as_deref(), Some(long.trim()));
     }
 }
+
+#[cfg(test)]
+mod sse_tests {
+    use super::*;
+
+    fn parse(s: &str) -> SseLine {
+        parse_sse_line(s.as_bytes())
+    }
+
+    #[test]
+    fn parses_content_delta() {
+        let line = r#"data: {"choices":[{"delta":{"content":"Hi"}}]}"#;
+        assert!(matches!(parse(line), SseLine::Delta(t) if t == "Hi"));
+    }
+
+    #[test]
+    fn done_marker_ends_stream() {
+        assert!(matches!(parse("data: [DONE]"), SseLine::Done));
+    }
+
+    #[test]
+    fn skips_noise_and_empty_deltas() {
+        assert!(matches!(parse(": keepalive"), SseLine::Skip));
+        assert!(matches!(parse("event: ping"), SseLine::Skip));
+        assert!(matches!(
+            parse(r#"data: {"choices":[{"delta":{"content":""}}]}"#),
+            SseLine::Skip
+        ));
+        assert!(matches!(parse("garbage"), SseLine::Skip));
+    }
+
+    #[test]
+    fn tolerates_crlf() {
+        assert!(matches!(parse("data: [DONE]\r"), SseLine::Done));
+    }
+}
