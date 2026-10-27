@@ -1,0 +1,18 @@
+# Build artifacts
+target/
+node_modules/
+app/dist/
+
+# Models + vendored trees (downloaded on setup — architecture.md rule 5)
+models/
+parakeet.cpp/
+
+# Python sidecar environments + weights (the .py scripts ARE tracked)
+app/sidecars/*/.venv/
+app/sidecars/tts/*.onnx
+app/sidecars/tts/voices.bin
+app/sidecars/stt-whisper/
+
+# OS / tooling state
+.DS_Store
+.zcode/
