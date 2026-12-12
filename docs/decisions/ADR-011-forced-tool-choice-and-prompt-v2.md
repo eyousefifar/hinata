@@ -1,7 +1,7 @@
 # ADR-011 — Forced tool choice on routed turns + system prompt v2
 
-Date: 2026-10-26. Status: accepted. Overrides ADR-007's "Routing: none —
-`tool_choice` is the model's call".
+Date: 2026-10-26. Status: accepted. Overrides the old ADR-007 routing rule
+(ADR-007 was deleted by ADR-013).
 
 ## Context
 

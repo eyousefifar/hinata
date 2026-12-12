@@ -49,7 +49,7 @@ bug classes rather than patching symptoms:
    message. Turn boundaries all log (stt final/partial, chat invoke,
    engine turn start).
 5. **Module layout is the law's map**: `wav`/`http`/`stt`/`tts`/`chat`/
-   `pipeline`/`prompt`/`agent/{mod,tools,text,filters}`/`assistant`/
+   `pipeline`/`prompt`/`agent/{mod,tools,filters}`/`assistant`/
    `commands`/`config`/`logging`, `lib.rs` wiring-only. The nine store
    tools collapse through `store_tool!`; the model-facing surface stays
    explicit per tool.

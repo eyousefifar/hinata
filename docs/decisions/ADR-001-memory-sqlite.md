@@ -1,27 +1,35 @@
-# ADR-001 — Memory: SQLite + sqlite-vec for v1
+# ADR-001 — Day data in local SQLite
 
-Date: 2026-10-24. Status: accepted.
+Date: 2026-10-24. Status: accepted; scope narrowed by ADR-013 (2026-12-13).
 
 ## Context
 
-The source doc proposed PostgreSQL + pgvector. Hinata is single-user,
-single-box, always-on. The server already needs SQLite-grade persistence
-(tasks, device registry, sessions).
+The original draft proposed PostgreSQL + pgvector and a server-side
+`MemoryStore` for a multi-device system. That system was never built. The app
+is single-user and runs on one Mac; the data that matters is the day:
+tasks, events, memories, alarms.
 
 ## Decision
 
-SQLite with `sqlite-vec` (vector extension) behind a `MemoryStore` trait.
-Categories per source doc: profile, projects, decisions, tasks, history,
-artifacts — structured columns + a vector column for semantic search.
+- **SQLite** (`hinata.db`) on the Mac, through `AssistantStore` in
+  `app/src-tauri/src/assistant.rs`.
+- Tables: `tasks`, `events`, `memories`, `alarms`. RFC-3339 local timestamps.
+- **No vectors, no sync, no server.** Recall is a LIKE query over saved
+  facts; semantic search is not planned for v1.
+- The model reaches the store only through typed rig tools; the UI uses
+  commands over the same store.
 
-## Why not Postgres (v1)
+## Why not Postgres / sqlite-vec (v1)
 
-- One less service to run, back up, and secure on sixpath.
-- Zero-config start; fits the "small app" goal.
-- The trait keeps the swap cheap if scale ever demands pgvector/HNSW.
+- One local file, zero services, trivial backup.
+- Personal-scale data (thousands of rows) is instant without an index.
+- If semantic recall is ever needed, it can be added behind the store
+  without changing the tools.
 
 ## Consequences
 
-- Vector search at personal scale (thousands of rows) is instant.
-- Backups = copy one file; add litestream later if paranoid.
-- If pgvector is ever needed, only the `MemoryStore` impl changes.
+- Backups = copy one file.
+- Recall is literal/fuzzy, not semantic; a fact must share a word with the
+  query to surface.
+- No cross-device sync by design (ADR-013). The Mac is the only writer.
+- If pgvector/embeddings return, they need a new ADR and a measured reason.

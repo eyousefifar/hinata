@@ -1,10 +1,8 @@
-//! The rig tools: web search (SearXNG), page fetch, current time, and the
-//! nine AssistantStore-backed day tools. The store tools share one shape —
-//! typed args, a JSON schema, and a closure over the SQLite store on the
-//! blocking pool — so `store_tool!` generates the plumbing; the
-//! model-facing surface (name, description, schema, formatting) stays
-//! explicit per tool. Before the macro, that plumbing was copied nine
-//! times and drifted.
+//! The rig tools: current time plus the nine AssistantStore-backed day tools.
+//! The store tools share one shape — typed args, a JSON schema, and a closure
+//! over the SQLite store on the blocking pool — so `store_tool!` generates the
+//! plumbing; the model-facing surface (name, description, schema, formatting)
+//! stays explicit per tool.
 
 use crate::assistant::AssistantStore;
 use chrono::Local;
@@ -19,120 +17,6 @@ pub(crate) struct ToolFailure(String);
 
 fn tool_failure<E: std::fmt::Display>(e: E) -> ToolFailure {
     ToolFailure(e.to_string())
-}
-
-#[derive(Deserialize)]
-pub struct SearchArgs {
-    query: String,
-}
-
-#[derive(Clone)]
-pub(crate) struct WebSearchTool {
-    /// SearXNG JSON endpoint base, e.g. http://127.0.0.1:18088
-    pub base_url: String,
-}
-
-impl WebSearchTool {
-    /// GET + top-5 formatted results from SearXNG's JSON API.
-    async fn search(&self, query: &str) -> anyhow::Result<String> {
-        #[derive(serde::Deserialize)]
-        struct R {
-            title: String,
-            url: String,
-            #[serde(default)]
-            content: String,
-        }
-        #[derive(serde::Deserialize)]
-        struct SearxResponse {
-            #[serde(default)]
-            results: Vec<R>,
-        }
-        let resp: SearxResponse = crate::http::http()
-            .get(format!("{}/search", self.base_url))
-            .query(&[("q", query), ("format", "json"), ("language", "en")])
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let mut out = String::new();
-        for (i, r) in resp.results.iter().take(5).enumerate() {
-            out.push_str(&format!("{}. {}\n   {}\n   {}\n", i + 1, r.title, r.url, r.content));
-        }
-        Ok(if out.is_empty() { "no results".into() } else { out })
-    }
-}
-
-impl Tool for WebSearchTool {
-    const NAME: &'static str = "web_search";
-    type Error = ToolFailure;
-    type Args = SearchArgs;
-    type Output = String;
-
-    fn description(&self) -> String {
-        "Search the web for current information. Returns the top results \
-         with title, url and snippet."
-            .into()
-    }
-
-    fn parameters(&self) -> serde_json::Value {
-        serde_json::json!({
-            "type": "object",
-            "properties": {
-                "query": { "type": "string", "description": "The search query" }
-            },
-            "required": ["query"]
-        })
-    }
-
-    async fn call(&self, _ctx: &mut ToolContext, args: Self::Args) -> Result<String, ToolFailure> {
-        self.search(&args.query).await.map_err(tool_failure)
-    }
-}
-
-#[derive(Deserialize)]
-pub struct UrlArgs {
-    url: String,
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct FetchPageTool;
-
-impl Tool for FetchPageTool {
-    const NAME: &'static str = "fetch_page";
-    type Error = ToolFailure;
-    type Args = UrlArgs;
-    type Output = String;
-
-    fn description(&self) -> String {
-        "Fetch a web page and return its readable text without HTML.".into()
-    }
-
-    fn parameters(&self) -> serde_json::Value {
-        serde_json::json!({
-            "type": "object",
-            "properties": {
-                "url": { "type": "string", "description": "The page URL" }
-            },
-            "required": ["url"]
-        })
-    }
-
-    async fn call(&self, _ctx: &mut ToolContext, args: Self::Args) -> Result<String, ToolFailure> {
-        let html = crate::http::http()
-            .get(&args.url)
-            .timeout(std::time::Duration::from_secs(12))
-            .send()
-            .await
-            .map_err(tool_failure)?
-            .error_for_status()
-            .map_err(tool_failure)?
-            .text()
-            .await
-            .map_err(tool_failure)?;
-        Ok(crate::agent::text::html_to_text(&html, 8000))
-    }
 }
 
 #[derive(Deserialize)]

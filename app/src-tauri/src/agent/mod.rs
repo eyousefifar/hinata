@@ -1,14 +1,12 @@
-//! The agent engine: rig-core (0.45) driving the llama.cpp server with
-//! tools, bridged into hinata's streaming voice pipeline.
+//! The agent engine: rig-core (0.45) driving the llama.cpp server with the
+//! local day tools, bridged into hinata's streaming voice pipeline.
 //!
 //! Why rig: ready-made multi-turn tool loop + streaming (verified against
 //! rig 0.45's `agent_tool_call_streaming` example); we keep the voice-side
 //! concerns — sentence splitting for TTS, cancellation, event chips.
-//! Why SearXNG for web search: self-hosted on sixpath, keyless, private.
 
 
 mod filters;
-mod text;
 mod tools;
 
 use crate::assistant::AssistantStore;
@@ -28,8 +26,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc as StdArc;
 use std::time::Instant;
 use tools::{
-    AddEvent, AddTask, CompleteTask, CurrentTimeTool, FetchPageTool, ListAlarms, ListEvents,
-    ListTasks, Recall, Remember, SetAlarm, WebSearchTool,
+    AddEvent, AddTask, CompleteTask, CurrentTimeTool, ListAlarms, ListEvents, ListTasks, Recall,
+    Remember, SetAlarm,
 };
 
 /// Streams rig's final-answer text through the voice pipeline; tool activity
@@ -37,7 +35,6 @@ use tools::{
 #[derive(Clone)]
 pub struct RigAgentEngine {
     pub model: DynModel<Completion>,
-    pub search_base_url: String,
     pub assistant: Option<StdArc<AssistantStore>>,
     /// Barge-in flag: set → the active stream is dropped mid-flight.
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -50,13 +47,10 @@ pub struct RigAgentEngine {
 fn wants_tools(user_text: &str) -> bool {
     let t = user_text.to_lowercase();
     [
-        "search", "look up", "lookup", "google", "latest", "news", "today",
-        "currently", "current ", "what time", "right now", "who won", "score",
-        "weather", "price of", "stock", "version of", "release", "update on",
-        "happened", "when did", "how many people", "population",
-        "task", "to-do", "todo", "remind me", "reminder", "remember", "my day",
-        "calendar", "schedule", "agenda", "meeting", "appointment", "alarm",
-        "wake me", "due",
+        "today", "my day", "my plate", "currently", "current ", "what time",
+        "right now", "schedule", "agenda", "calendar", "meeting", "appointment",
+        "task", "to-do", "todo", "remind me", "reminder", "remember", "alarm",
+        "wake me", "due", "event",
     ]
     .iter()
     .any(|k| t.contains(k))
@@ -94,8 +88,6 @@ impl ChatEngine for RigAgentEngine {
             ));
         if wants_tools(user_text) {
             builder = builder
-                .tool(WebSearchTool { base_url: self.search_base_url.clone() })
-                .tool(FetchPageTool)
                 .tool(CurrentTimeTool)
                 // The distil narrates instead of calling tools when the
                 // choice is its own (ADR-011); forcing the call fixed it
@@ -217,65 +209,7 @@ pub fn build_model() -> anyhow::Result<DynModel<Completion>> {
     Ok(llamacpp::from_env()?.chat(llamacpp::LLAMA_CPP).erase())
 }
 
-// ---- live tests (need the 18091 + 18088 tunnels up) -----------------------
-
-#[cfg(test)]
-mod live {
-    use super::*;
-    use crate::chat::ChatEvent;
-
-    #[tokio::test]
-    #[ignore = "live: needs tunnels to sixpath (llama.cpp + SearXNG)"]
-    async fn searches_and_answers() {
-        unsafe {
-            std::env::set_var("LLAMACPP_API_BASE_URL", "http://127.0.0.1:18091/v1");
-            std::env::set_var("LLAMACPP_API_KEY", "optional-local");
-        }
-        let engine = RigAgentEngine {
-            model: build_model().expect("rig model"),
-            search_base_url: "http://127.0.0.1:18088".into(),
-            assistant: Some(std::sync::Arc::new(
-                crate::assistant::AssistantStore::in_memory(),
-            )),
-            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        };
-        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let history = [ChatMessage { role: "user".into(), content: "hi".into() }];
-        // The app calls stream() from a plain thread (never inside a tokio
-        // runtime) — mirror that here.
-        let prompt = "Search the web for the latest stable Rust version, then tell me the version number.";
-        {
-            let events = events.clone();
-            let on_event = Box::new(move |ev: ChatEvent| {
-                let line = match &ev {
-                    ChatEvent::Delta { text } => format!("delta+{}", text.chars().count()),
-                    ChatEvent::Sentence { text } => format!("sentence {text:?}"),
-                    ChatEvent::ToolStarted { name } => format!("tool_started {name}"),
-                    ChatEvent::ToolResult { name, summary } => format!("tool_result {name}: {summary}"),
-                    ChatEvent::Error { message } => format!("error {message}"),
-                    ChatEvent::Done { elapsed_ms, first_token_ms } => {
-                        format!("done elapsed={elapsed_ms}ms first_token={first_token_ms}ms")
-                    }
-                };
-                events.lock().unwrap().push(line);
-            });
-            let engine = engine.clone();
-            let history: Vec<ChatMessage> = history.to_vec();
-            std::thread::spawn(move || {
-                engine.stream(&history, prompt, on_event).expect("agent run")
-            })
-            .join()
-            .expect("thread");
-        }
-        let log = events.lock().unwrap().clone();
-        for line in &log {
-            println!("{line}");
-        }
-        assert!(log.iter().any(|l| l.starts_with("tool_started web_search")), "no web_search call happened");
-        assert!(log.iter().any(|l| l.starts_with("sentence ") || l.starts_with("delta+")), "no answer text");
-    }
-}
-
+// ---- live tests (need the 18091 tunnel up) --------------------------------
 
 #[cfg(test)]
 mod live_tool_round {
@@ -295,7 +229,6 @@ mod live_tool_round {
         let store = std::sync::Arc::new(crate::assistant::AssistantStore::in_memory());
         let engine = RigAgentEngine {
             model: build_model().expect("rig model"),
-            search_base_url: "http://127.0.0.1:18088".into(),
             assistant: Some(store.clone()),
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };

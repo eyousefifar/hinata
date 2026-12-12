@@ -13,7 +13,7 @@ per slice, usecases for I/O, chrome components props-only.
 
 ## Decision
 
-- `mobx` + `mobx-react-lite`; `enforceActions: "always"`.
+- `mobx` + `mobx-react-lite` (currently MobX 7); `enforceActions: "always"`.
 - `stores/session.entity.ts` (phase/sessionId/live-turn/timings),
   `stores/history.entity.ts` (turns + recent-8 context window),
   `stores/tts.entity.ts` (pending/ready/current/playing — the producer/

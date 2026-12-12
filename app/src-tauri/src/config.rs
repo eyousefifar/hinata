@@ -49,11 +49,6 @@ pub(crate) fn chat_model() -> String {
     env_or("HINATA_CHAT_MODEL", "qwen3.8-9b-distill-q4km")
 }
 
-/// SearXNG on sixpath, through the SSH tunnel.
-pub(crate) fn search_url() -> String {
-    env_or("HINATA_SEARCH_URL", "http://127.0.0.1:18088")
-}
-
 pub(crate) fn tts_script_path() -> String {
     env_or_envpath("HINATA_TTS_SCRIPT", "app/sidecars/tts-mlx/speak_mlx.py")
 }

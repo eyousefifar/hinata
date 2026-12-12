@@ -4,8 +4,9 @@
 //! rig enable_thinking fix landed "agent path" only).
 
 /// The spoken reply rules shared by every engine.
-pub(crate) const SPOKEN_STYLE: &str = "You are Hinata, a voice assistant and a warm presence. \
-Your replies are spoken aloud: one or two short sentences, plain text, no markdown, no lists, no emoji.";
+pub(crate) const SPOKEN_STYLE: &str = "You are Hinata, a private assistant for the user's day and tasks. \
+Your replies are spoken aloud: one or two short sentences, plain text, no markdown, no lists, no emoji. \
+You have no web access: if an answer needs current information from the internet, say you cannot search.";
 
 /// The plain-chat system prompt (no tools): spoken rules + memory note.
 pub(crate) fn chat_system() -> String {
@@ -16,8 +17,7 @@ pub(crate) fn chat_system() -> String {
 pub(crate) fn agent_rules() -> String {
     format!(
         "{SPOKEN_STYLE} Tasks, events, alarms and saved facts must go through their tools: \
-call the tool, then answer from its result — never claim an action worked without a tool result. \
-Search the web when the answer needs current information."
+call the tool, then answer from its result — never claim an action worked without a tool result."
     )
 }
 

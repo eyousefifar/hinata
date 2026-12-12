@@ -1,6 +1,7 @@
-# ADR-004 — STT: parakeet.cpp (Parakeet TDT 0.6B v2), not whisper.cpp
+# ADR-004 — STT: parakeet.cpp (English), not whisper.cpp
 
 Date: 2026-10-24. Status: accepted (user decision, research confirms).
+Model default updated 2026-12-13: TDT 1.1B q8; 0.6B stays as the fallback.
 
 ## Context
 
@@ -9,7 +10,8 @@ English-first STT on the M4, driven per-utterance by push-to-talk.
 ## Decision
 
 [mudler/parakeet.cpp](https://github.com/mudler/parakeet.cpp) — GGML port of
-NVIDIA Parakeet TDT 0.6B v2 (English), int8 GGUF (~0.6 GB), Metal backend.
+NVIDIA Parakeet TDT, **1.1B q8_0 default** (0.6B v2 q8 fallback), Metal
+backend.
 
 ## Why
 
@@ -23,7 +25,8 @@ NVIDIA Parakeet TDT 0.6B v2 (English), int8 GGUF (~0.6 GB), Metal backend.
 
 ## Consequences
 
-- English-only in v1 (v2 GGUF). Multilingual later = Parakeet v3 GGUF or a
-  whisper.cpp secondary behind the same `SttEngine` trait.
-- Build from source with CMake (`-DGGML_METAL=ON`); pin a release tag in
-  Stage 0 and record the commit in STATE.md.
+- English-only. **Parakeet v3 is not a Persian fix**: its 25 languages are
+  European and do not include Persian. Persian needs a different engine
+  (see `docs/voice.md`), not a Parakeet upgrade.
+- Build from source with CMake (`-DGGML_METAL=ON`); pin a release tag and
+  record the commit in STATE.md.

@@ -4,7 +4,7 @@
 //! until the 30 s idle drop was added.
 
 /// One async HTTP client for the app's lifetime — keep-alive to the sixpath
-/// tunnel and the SearXNG tunnel instead of a fresh TCP+TLS setup per call.
+/// tunnel instead of a fresh TCP+TLS setup per call.
 /// Idle sockets are dropped after 30 s: a pooled socket whose tunnel channel
 /// died silently would otherwise fail the next turn instantly.
 pub(crate) fn http() -> &'static reqwest::Client {

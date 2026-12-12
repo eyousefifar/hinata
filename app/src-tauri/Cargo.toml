@@ -1,7 +1,7 @@
 [package]
 name = "hinata"
 version = "0.1.0"
-description = "Hinata — voice front-end to a personal AI network"
+description = "Hinata — a private assistant for my day and my data"
 authors = ["erfanyousefifar"]
 edition = "2024"
 
@@ -19,7 +19,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "blocking", "multipart"] }

@@ -33,7 +33,7 @@ use std::sync::Arc;
 /// thing (and occasionally fails spuriously).
 static WARMED: AtomicBool = AtomicBool::new(false);
 
-/// Mac-local assistant database. Stage 2 adds sixpath sync.
+/// Mac-local assistant database. Device-local by design; no sync.
 fn assistant_db_path() -> String {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     let dir = format!("{home}/Library/Application Support/com.hinata.mac");
@@ -84,10 +84,6 @@ fn select_tts() -> Arc<dyn TtsEngine> {
             app_log(&format!("[tts] engine=say voice={voice:?}"));
             Arc::new(SayEngine { voice })
         }
-        Ok("kokoro-onnx") => Arc::new(KokoroEngine::new(
-            config::repo_path("app/sidecars/tts/speak.py"),
-            &config::tts_voice(),
-        )),
         _ => {
             let script = config::tts_script_path();
             app_log(&format!("[tts] engine=kokoro script={script}"));
@@ -117,12 +113,11 @@ fn select_chat(
     match agent::build_model() {
         Ok(model) => {
             app_log(&format!(
-                "[agent] rig + web_search + day tools ({})",
+                "[agent] rig + day tools ({})",
                 assistant_store.is_some()
             ));
             Arc::new(RigAgentEngine {
                 model,
-                search_base_url: config::search_url(),
                 assistant: assistant_store.clone(),
                 cancel,
             })
@@ -203,7 +198,6 @@ pub fn run() {
     spawn_warm_chain(tts.clone(), warm_stt);
 
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .manage(AppState { stt, tts, chat: chat_engine, cancel })
         .invoke_handler(tauri::generate_handler![
             commands::stt_partial,

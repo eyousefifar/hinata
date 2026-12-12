@@ -1,6 +1,6 @@
 //! The day-management store: tasks, events, memories, alarms in local
-//! SQLite. Mac-local first (works offline, private); Stage 2 adds sixpath
-//! sync. Datetimes are RFC-3339 strings in the local offset.
+//! SQLite. Device-local by design (works offline, private); no sync.
+//! Datetimes are RFC-3339 strings in the local offset.
 
 use chrono::{Duration, Local};
 use rusqlite::{Connection, params};
@@ -213,8 +213,8 @@ impl AssistantStore {
         })
     }
 
-    /// Fuzzy recall: LIKE over words + most recent first. Semantic search
-    /// arrives with Stage 2 (sixpath embeddings).
+    /// Fuzzy recall: LIKE over words + most recent first. Local only; no
+    /// embeddings or sync.
     pub fn recall(&self, query: &str, limit: usize) -> rusqlite::Result<Vec<Memory>> {
         let conn = self.conn.lock().unwrap();
         let like = format!(

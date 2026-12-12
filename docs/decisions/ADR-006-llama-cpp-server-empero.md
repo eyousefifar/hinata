@@ -1,8 +1,12 @@
 # ADR-006 — Model serving: pinned CUDA llama.cpp server + Empero Qwen3.8-9B distil; Ollama dropped
 
 Date: 2026-10-24. Status: accepted. Supersedes the serving-runtime and
-model picks in [ADR-005](ADR-005-model-lineup-revision.md) (left untouched);
-user-directed. ADR-003 stays as the original research record.
+model picks in ADR-005 and ADR-003 (both deleted by ADR-013; this file is the
+surviving model decision); user-directed.
+
+> Update 2026-12-13 (ADR-013): the model server remains. `hinata-server`,
+> LAN delivery, and `omp` are removed; the Mac talks to this endpoint through
+> a loopback tunnel.
 
 ## Context
 
@@ -32,12 +36,11 @@ user-directed. ADR-003 stays as the original research record.
   `--cache-prompt`).
 - **Host port: 8091** (`LLAMA_PORT` in `.runtime.env`) — 8080 was taken by
   an unrelated `companyos-envoy` container.
-- **Chat + routing + omp local provider:** `qwen3.8-9b-distill-q4km` at
+- **Chat + day-tool routing:** `qwen3.8-9b-distill-q4km` at
   `http://127.0.0.1:8091/v1` (OpenAI-compatible). TTS reads only
   `message.content`; reasoning is never spoken.
-- **omp:** `~/.omp/agent/models.yml` provider `llama-server` → same
-  endpoint. GLM via Z.ai API remains the *future* omp upgrade path
-  (ADR-005) pending a key; not wired.
+- **`omp`: removed** by ADR-013. The endpoint is still available if a coding
+  agent ever returns, but it is not part of this app.
 - **Ollama: not used.** Daemon stopped; its two pulled models (llama3.1:8b,
   qwen3.5:4b ≈ 8.8 GB blobs) remain in `~/.ollama/models` on disk and can
   be deleted to reclaim space. The system `ollama.service` stays disabled
@@ -50,10 +53,10 @@ user-directed. ADR-003 stays as the original research record.
   (`~/Apps/empero-ai-qwen3-embedding-0.6b`, 932 MiB) ≈ 5,967 MiB used,
   ≥ 768 MiB kept free by the deployment's own policy. No Ollama models
   may be loaded concurrently — they would not fit.
-- The server is loopback-only (`127.0.0.1:8091`); hinata-server (Stage 2)
-  reaches it locally on sixpath, never over the LAN.
+- The server is loopback-only (`127.0.0.1:8091`); the Mac reaches it through
+  the SSH tunnel `:18091`. There is no `hinata-server` process (ADR-013).
 - Reasoning tokens consume the 8,192 default output budget; voice-path
   calls should cap `max_tokens` (≈ 300–500) and rely on
   `reasoning_format: deepseek` parsing server-side.
 - Reboot resilience is delegated to Docker (`restart: unless-stopped`) —
-  verify in Stage 3's reboot test (GOAL success criterion 4).
+  verify by rebooting sixpath and reconnecting the tunnel.
