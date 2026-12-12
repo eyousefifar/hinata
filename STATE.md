@@ -14,8 +14,8 @@ Kokoro-English/Piper-Persian TTS, cross-platform Mac+Linux; ADR-014…017)
 | Mac app (`app/`) | **voice-first capsule; working** | Tauri 2 + React 19 + MobX 7 + Vite; 320×520 frameless; one text flow; CSS orb; PTT is click-to-toggle; App.tsx invoke-free; bun store tests 12/12 |
 | STT (current) | **Parakeet TDT 1.1B q8; English-only** | warm `parakeet-server`; e2e median 1099 ms; 0.6B fallback; partials re-post the growing buffer every 800 ms; NS/AGC off |
 | STT (target) | **tinyasr en-fa; not implemented** | 60M int4, ~29 MB, streaming + VAD + EN/FA; GPL-3.0; locked-language default, auto mode optional; benchmark gate in TODO |
-| TTS English (current) | **Kokoro-82M MLX; working** | `sidecars/tts-mlx/`; warm 287–628 ms/sentence; e2e median 900 ms; `say` fallback |
-| TTS Persian (target) | **Piper `fa_IR`; not implemented** | Kokoro has **no Persian**; Piper is the small CPU option; Linux English target is Kokoros/Crane CUDA |
+| TTS (current) | **Kokoro-82M MLX; working** | `sidecars/tts-mlx/`; warm 287–628 ms/sentence; e2e median 900 ms; `say` fallback; English only |
+| TTS (target) | **bake-off: tiny-ava / Cilla / Piper** | Kokoro has **no Persian**; test tiny-ava (bilingual, CC BY 4.0) first, then Cilla (Persian, CC BY-NC); Piper is the permissive fallback; Linux English Kokoros/CUDA |
 | Day store | **working, local SQLite** | tasks, events, memories, alarms; 9 rig tools; 20 s alarm scheduler; DB at `~/Library/Application Support/com.hinata.mac/hinata.db` |
 | Focus sessions | **not implemented** | Design: one active session, task link, planned minutes, distraction count, end summary |
 | Agent (current) | **rig + day tools + current_time** | forced tool choice on routed turns (ADR-011); keyword intent router; `HINATA_AGENT=0` fallback |
@@ -33,12 +33,30 @@ Kokoro-English/Piper-Persian TTS, cross-platform Mac+Linux; ADR-014…017)
 - **ADR-014** — ASR: `tinyasr en-fa` primary; Parakeet optional English
   accuracy mode until the benchmark gate; tinyasr is GPL-3.0 and is **not**
   Telegram.
-- **ADR-015** — TTS: Kokoro for English (MLX on Mac, Kokoros/Crane CUDA on
-  Linux); Piper `fa_IR` for Persian; Piper English as CPU fallback.
+- **ADR-015** — provisional TTS split: Kokoro for English (MLX on Mac,
+  Kokoros/Crane CUDA on Linux); Piper `fa_IR` for Persian. tiny-ava/Cilla may
+  replace this after ADR-018.
 - **ADR-016** — active assistant: global hotkey/PTT, no wake word, no
   proactive speech; user-set alarms/timers only.
 - **ADR-017** — focus sessions + intent/tool surface; day queries use a
   pre-fetched snapshot, writes use forced tools, destructive actions confirm.
+- **ADR-018** — voice bake-off protocol: same clips/machine for ASR and TTS;
+  tiny-ava, Cilla, Chatterbox, Nemotron added as candidates; winners decided
+  by measurement, not published numbers.
+
+## Voice bake-off (planned, ADR-018)
+
+No winner yet. Same clips/machine for every candidate; results go in
+`e2e/results/voice-bakeoff.md`.
+
+| Track | Candidates | Preliminary read |
+|---|---|---|
+| ASR | tinyasr en-fa, Parakeet 1.1B, nemotron-asr-streaming-farsi, Whisper large-v3-turbo | tinyasr is the smallest bilingual and has the best published FA numbers; Nemotron is the conversational-Persian challenger |
+| TTS | **tiny-ava v2**, Kokoro, Piper fa, cilla-mini, cilla-lite, cilla, chatterbox-farsi, MMS | test tiny-ava first: if it passes, one bilingual ONNX engine replaces the Kokoro+Piper split; otherwise Kokoro EN + best FA (Cilla Lite > Cilla Mini > tiny-ava > Piper) |
+
+License flags: tinyasr **GPL-3.0**; tiny-ava **CC BY 4.0**; Cilla/Chatterbox
+**non-commercial**; Nemotron **OpenMDW 1.1**; Kokoro **Apache-2.0**; Piper
+MIT + per-voice.
 
 ## Measured baselines (do not re-derive)
 
@@ -73,7 +91,9 @@ Kokoro-English/Piper-Persian TTS, cross-platform Mac+Linux; ADR-014…017)
 
 ## Next
 
-Run the ASR benchmark gate (TODO Stage 2): build tinyasr's C API, record 20
-English + 20 Persian mic utterances, measure WER/latency, and decide whether
-Parakeet remains as an optional English backend. Then wire the TTS router
-(Kokoro/Piper) and focus sessions.
+Run the voice bake-off (TODO Stage 2): build tinyasr's C API, record 20 English
++ 20 Persian mic utterances, and test tinyasr / Parakeet / Nemotron / Whisper
+on the same clips. In parallel, test tiny-ava first on the TTS side, then
+Kokoro / Piper / Cilla / Chatterbox. Record winners in
+`e2e/results/voice-bakeoff.md` and STATE/ADR-014/015. Only then rewrite the
+runtime.

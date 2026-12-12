@@ -44,12 +44,34 @@ part of the default suite.
 ## ASR gate (Stage 2)
 
 - Same 40 clips for every engine; store transcripts + WAVs under
-  `e2e/fixtures/`.
-- Report WER separately for English and Persian, and p50/p95 latency.
-- **Go/no-go:** tinyasr English WER acceptable for commands and Persian WER
-  ≤ ~18% on the mic set; ASR p50 ≤ 400 ms. If English fails, keep Parakeet as
-  an English-only backend; if Persian fails, try Whisper/other before
-  shipping.
+  `e2e/fixtures/voice/`.
+- Engines: tinyasr `en-fa`, Parakeet TDT 1.1B (English baseline),
+  `nemotron-asr-streaming-farsi` (Persian specialist), Whisper large-v3-turbo
+  (accuracy ceiling/scorer).
+- Report WER/CER separately for English and Persian, p50/p95 latency, model
+  size, memory, streaming/partials, and license.
+- **Go/no-go:** tinyasr English WER ≤ 10% and Persian ≤ 18% on the mic set;
+  ASR p50 ≤ 400 ms. If English fails, keep Parakeet/tinyasr for English and
+  route Persian to tinyasr/Nemotron. If Nemotron wins conversational Persian
+  and still meets latency, use it as the Persian specialist.
+- Results go in `e2e/results/voice-bakeoff.md`; the winner and losers are
+  recorded in STATE + ADR-014.
+
+## TTS bake-off
+
+- Same 20 EN + 20 FA + 10 mixed sentences for every engine; generate WAVs and
+  score with a strong ASR (Whisper large-v3 or Nemotron) + blind listening.
+- Engines: **tiny-ava v2** (test first), Kokoro-82M, Piper `fa_IR`,
+  cilla-mini, cilla-lite, cilla (if access), chatterbox-farsi (GPU ceiling),
+  MMS-TTS-fas (baseline).
+- Metrics: FA CER/WER, EN WER, naturalness 1–5, ezafe/name/number/code-switch
+  checks, first-audio latency, RTF, model size, license, integration.
+- **Decision:** if tiny-ava passes both language gates, use it as the single
+  TTS engine and delete the Kokoro/Piper split. Otherwise Kokoro EN + best FA.
+  If the best FA is non-commercial, use it for personal builds and keep
+  tiny-ava/Piper as the distributable fallback.
+- Results go in `e2e/results/voice-bakeoff.md`; winners/losers recorded in
+  STATE + ADR-015/018.
 
 ## TTS checks
 

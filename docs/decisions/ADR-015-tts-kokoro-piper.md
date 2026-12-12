@@ -1,6 +1,12 @@
 # ADR-015 — TTS: Kokoro for English, Piper for Persian, per-platform runtimes
 
-Date: 2026-12-13. Status: accepted (design).
+Date: 2026-12-13. Status: **provisional** (design); winner decided by the
+ADR-018 bake-off.
+
+> Bake-off update: `mehdi-hf/tiny-ava` v2 (8.2M, 34 MB ONNX, **bilingual
+> EN+FA**, 34× realtime CPU, **CC BY 4.0**) may replace the Kokoro + Piper
+> split entirely. `cilla-mini`/`cilla-lite` (Persian, CC BY-NC) are the
+> quality upgrade path. Test tiny-ava first.
 
 ## Context
 

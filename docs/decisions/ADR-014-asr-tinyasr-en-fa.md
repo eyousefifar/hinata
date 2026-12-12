@@ -1,6 +1,7 @@
 # ADR-014 — ASR: tinyasr `en-fa` primary, Parakeet optional English mode
 
-Date: 2026-12-13. Status: accepted (design). Supersedes ADR-004.
+Date: 2026-12-13. Status: **provisional** (design); winner decided by the
+ADR-018 bake-off. Supersedes ADR-004.
 
 ## Context
 
@@ -21,6 +22,12 @@ It is **not Telegram**: the models are custom Zipformer2/Zapformer TDT
 (Token-and-Duration Transducer) int4 `.tzf` files, trained primarily on YODAS
 v3, with Silero VAD. The models are in the repository's `models/` directory
 and can be downloaded. “TDT” is not “Telegram”.
+
+**Bake-off addition:** `mehdi-hf/nemotron-asr-streaming-farsi` (0.6B,
+Persian-only, 8.81% FLEURS / 19.12% CV, 0.32/1.12 s look-ahead) is the main
+Persian specialist to test against tinyasr. It is heavier and needs
+Transformers/NeMo, but it is trained on 1,181 h of conversational Persian.
+See ADR-018.
 
 ## Decision
 

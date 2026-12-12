@@ -7,11 +7,13 @@ app/dist/
 models/
 parakeet.cpp/
 
-# Python sidecar environments + weights (the .py scripts ARE tracked)
+# Python sidecar environments (the .py scripts ARE tracked)
 app/sidecars/*/.venv/
-app/sidecars/tts/*.onnx
-app/sidecars/tts/voices.bin
-app/sidecars/stt-whisper/
+
+# Voice fixtures: keep transcripts/manifests, not large/recorded audio
+e2e/fixtures/voice/**/*.wav
+e2e/fixtures/voice/tts/out/
+e2e/results/*.wav
 
 # OS / tooling state
 .DS_Store

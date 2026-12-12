@@ -9,9 +9,11 @@ interrupt me with unsolicited suggestions.
 
 - **Platforms:** macOS (M4) and Linux.
 - **Day data:** tasks, events, memories, alarms, focus sessions — local SQLite.
-- **ASR:** tinyasr `en-fa` (English + Persian, 60M int4, ~29 MB, GPL-3.0).
+- **ASR:** tinyasr `en-fa` (English + Persian, 60M int4, ~29 MB, GPL-3.0);
+  Nemotron Persian streaming is the challenger.
 - **TTS:** Kokoro for English (MLX on Mac / Kokoros CUDA on Linux) + Piper
-  `fa_IR` for Persian.
+  `fa_IR` for Persian. **Bake-off:** tiny-ava (bilingual ONNX, CC BY 4.0) and
+  Cilla (Persian, CC BY-NC) may replace this split.
 - **Brain:** Qwen3.8-9B distil on `sixpath` (llama.cpp) over a loopback
   tunnel, or a local llama.cpp.
 - **Out of scope:** iPhone PWA, server/protocol, coding agents, wake word,

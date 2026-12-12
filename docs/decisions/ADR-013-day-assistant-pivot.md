@@ -5,8 +5,9 @@ Date: 2026-12-13. Status: accepted (user decision).
 > Update 2026-12-13 (design pass): the target is now an **active** focus/day
 > assistant on Mac + Linux. See ADR-014 (tinyasr EN+FA), ADR-015
 > (Kokoro/Piper TTS), ADR-016 (no wake word / no proactive speech), ADR-017
-> (focus sessions + intent/tool surface). ADR-004, ADR-010, and ADR-012 were
-> deleted; their surviving rules are in `docs/architecture.md`.
+> (focus sessions + intent/tool surface), ADR-018 (voice bake-off). ADR-004,
+> ADR-010, and ADR-012 were deleted; their surviving rules are in
+> `docs/architecture.md`.
 
 ## Context
 
@@ -61,7 +62,7 @@ be as small as the working product.
 
 `GOAL.md`, `STATE.md`, `TODO.md`, `docs/architecture.md`,
 `docs/architecture/layers.md`, `docs/agent.md`, `docs/voice.md`,
-`docs/testing.md`, and ADRs 001, 006, 008, 009, 011, 013, 014, 015, 016, 017.
+`docs/testing.md`, and ADRs 001, 006, 008, 009, 011, 013, 014, 015, 016, 017, 018.
 
 ## Consequences
 

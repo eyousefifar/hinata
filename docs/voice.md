@@ -4,6 +4,12 @@ Two languages, two problems: **English + Persian speech in**, **English +
 Persian speech out**. All runtime speech is local; only the LLM call leaves the
 machine.
 
+> **Status: bake-off, not final.** The design below is the current plan; the
+> winner is decided by the ADR-018 test matrix. New candidates — `tiny-ava`
+> (bilingual EN+FA TTS), `cilla-mini`/`cilla-lite` (Persian TTS), and
+> `nemotron-asr-streaming-farsi` — must be measured before the runtime is
+> rewritten.
+
 ## ASR — tinyasr `en-fa` (primary candidate)
 
 [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) is an independent
@@ -47,6 +53,7 @@ English quality on `en-fa` is not published. That is the benchmark gate: run
 | Engine | Languages | Size | Persian | English | Streaming | Notes |
 |---|---|---|---|---|---|---|
 | **tinyasr en-fa** | en, fa | 60M int4, ~29 MB | 5.87/14.29 WER | unbenchmarked | yes + VAD | GPL-3.0; primary candidate |
+| **nemotron-asr-streaming-farsi** | fa | 0.6B | 8.81/19.12 WER (1.12 s look-ahead) | no | yes, 0.32/1.12 s | OpenMDW 1.1; Persian specialist; conversational training |
 | Parakeet TDT 1.1B q8 | en | ~1.2 GB | no | best measured here | server partials | keep as optional English mode if tinyasr English fails |
 | Parakeet TDT 0.6B v3 | 25 EU | ~0.6 GB | **no** | 4.85% FLEURS | batch | not a Persian fix |
 | Whisper large-v3-turbo | multilingual | ~1.6 GB | yes | good | chunked | **2.17 s STT measured** — over budget alone |
@@ -54,16 +61,18 @@ English quality on `en-fa` is not published. That is the benchmark gate: run
 | Vosk fa | fa | small | yes | no | yes | low accuracy, no English |
 | MMS / Seamless | many | large | yes | yes | no | heavy, not real-time |
 
-**Decision:** tinyasr `en-fa` primary; Parakeet stays behind the trait as an
-optional English accuracy mode until the benchmark says otherwise. Do not
-combine two engines by default — it doubles model management and latency.
+**Provisional choice:** tinyasr `en-fa` primary; Parakeet stays behind the
+trait as an optional English accuracy mode until the benchmark says otherwise.
+Nemotron is the Persian specialist challenger. Do not combine two engines by
+default — it doubles model management and latency. ADR-018 decides.
 
-## TTS — English Kokoro, Persian Piper
+## TTS — current split and bake-off candidates
 
 Kokoro is excellent for English, but **Kokoro-82M has no Persian voice**. Its
 v1.0 VOICES.md lists American/British English, Japanese, Mandarin, Spanish,
 French, Hindi, Italian, and Brazilian Portuguese. There is no Persian TTS in
-Kokoro; do not try to force it.
+Kokoro; do not try to force it. The current split (Kokoro EN + Piper FA) is
+provisional; tiny-ava and Cilla may replace it.
 
 ### English — Kokoro-82M
 
@@ -85,6 +94,48 @@ Kokoro; do not try to force it.
   simpler for Persian. Do not add sherpa-onnx unless the sidecar count becomes
   a maintenance problem.
 
+### Bake-off: tiny-ava and Cilla (Persian TTS)
+
+These are the new challengers. Details in ADR-018; test them before committing.
+
+| Model | Size | Languages | Runtime | Quality evidence | License | Verdict |
+|---|---|---|---|---|---|---|
+| **tiny-ava v2** | 8.2M, 34.4 MB ONNX | **EN + FA (code-switching)** | ONNX CPU / WebView; 34× RT 1 thread | FA CER 5.79–7.48%, WER 32–40%; EN CER 2.78%, WER 10.58% | **CC BY 4.0** | test first; one engine could replace Kokoro+Piper |
+| cilla-mini | 18.2M generation, 107 MB file | FA | Pocket/Phonon/WASM; 3.79× CPU, 12–23× M1 | FA WER 10.4%, CER 3.9%, similar 0.953 | CC BY-NC 4.0 | best tiny Persian quality; non-commercial |
+| cilla-lite | 100M | FA | Pocket/Python; 1.88× CPU | FA WER 6.7%, CER 2.2%, similar 0.951 | CC BY-NC 4.0 | higher quality; non-commercial |
+| cilla | 326M | FA | Pocket/Python | gated; sibling of lite | CC BY-NC 4.0 | quality ceiling; gated |
+| chatterbox-farsi | 536M T3, 2.1 GB | FA | PyTorch/CUDA | FA WER 12.5/16.9%, CER 3.7/5.5%; ezafe 39/40 | custom NC | GPU-only ceiling; not for CPU |
+
+- **tiny-ava** is the strategically important one: 8.2M, bilingual, permissive,
+  CPU-only, and small enough to run in the WebView via ONNX Runtime Web. If its
+  Persian is acceptable on listening, it collapses the TTS stack to one engine
+  and removes MLX/Kokoros/Piper sidecars.
+- **Cilla** is Persian-only but has better measured intelligibility (Cilla Lite
+  CER 2.2%, Cilla Mini 3.9%) and voice cloning. Non-commercial license; good for
+  a personal build, not for distribution without a paid license.
+- **Chatterbox Farsi** is the quality ceiling (ezafe 39/40) but GPU-heavy and
+  non-commercial. Test only on the 3080; not a default.
+
+
+
+**Preliminary ranking (to be confirmed by ADR-018):**
+
+- **ASR:** tinyasr `en-fa` first (smallest bilingual, best published FA
+  numbers); Nemotron is the challenger for conversational/noisy Persian.
+- **TTS architecture fit:** tiny-ava (one bilingual ONNX engine) > Cilla Lite >
+  Cilla Mini > Piper.
+- **TTS Persian quality (published):** Chatterbox Farsi / Cilla Lite >
+  Cilla Mini > tiny-ava > Piper.
+- **TTS English:** Kokoro > tiny-ava > Piper.
+- **License fit:** tiny-ava (CC BY 4.0) > Piper (MIT + voice) > Cilla /
+  Chatterbox (non-commercial).
+
+The likely outcome: **tiny-ava as the single engine if listening passes; else
+Kokoro EN + Cilla Lite FA for a personal build, with tiny-ava/Piper as the
+distributable fallback.** Test before committing.
+
+
+
 ### Persian — Piper `fa_IR`
 
 - **Piper** (VITS, MIT runtime) has Persian voices:
@@ -100,20 +151,22 @@ Kokoro; do not try to force it.
 ### Routing
 
 - Sentence splitter releases one sentence at a time.
-- Script detection per sentence: Persian script → Piper `fa_IR`; Latin script
-  → English engine (Kokoro/Kokoros/Piper English).
-- Mixed sentence: use the dominant script; technical English terms inside a
-  Persian sentence are pronounced by the Persian voice. Acceptable for v1.
+- If **tiny-ava** wins, there is no routing: one bilingual engine handles both
+  scripts and code-switching. This is the lean target.
+- Otherwise: Persian script → Persian engine (Cilla/Piper); Latin script →
+  English engine (Kokoro/Kokoros/Piper English). Mixed sentence uses the
+  dominant script.
 - The LLM is instructed to answer in the user's language, so most replies are
   single-language sentences.
-- Voice profiles: English `af_heart`; Persian choose after a listen test
-  (`gyro` vs `amir`).
+- Voice profiles: Kokoro `af_heart`; tiny-ava Parisa/Mana/Maya; Cilla prompt
+  voice; Piper `gyro`/`amir`. Choose after listening.
 
 ## Capture and playback
 
 - 16 kHz mono int16 capture; `echoCancellation: true`,
   **noiseSuppression/autoGainControl OFF** (raw-ish audio is what ASR expects).
-- Playback: 24 kHz Kokoro / 22.05 kHz Piper WAV → Blob URL.
+- Playback: 24 kHz (Kokoro, tiny-ava, Cilla) / 22.05 kHz (Piper) WAV → Blob
+  URL.
 - Barge-in: stop both TTS engines, cancel the LLM stream, clear the queue;
   target ≤ 200 ms.
 - No wake word; VAD only inside a user-invoked utterance.
@@ -129,6 +182,14 @@ Kokoro; do not try to force it.
 - MMS-TTS Persian: https://huggingface.co/facebook/mms-tts-fas
 - Parakeet TDT 0.6B v3 languages: https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
 - sherpa-onnx (unified fallback): https://github.com/k2-fsa/sherpa-onnx
+- tiny-ava (bilingual EN+FA TTS): https://huggingface.co/mehdi-hf/tiny-ava
+- tiny-ava code/demo: https://github.com/mallahyari/tiny-ava
+- cilla-lite: https://huggingface.co/mehdi-hf/cilla-lite
+- cilla-mini: https://huggingface.co/mehdi-hf/cilla-mini
+- cilla (326M): https://huggingface.co/mehdi-hf/cilla
+- chatterbox-farsi: https://huggingface.co/mehdi-hf/chatterbox-farsi
+- nemotron-asr-streaming-farsi: https://huggingface.co/mehdi-hf/nemotron-asr-streaming-farsi
+- Persian G2P tiny: https://huggingface.co/mehdi-hf/persian-g2p-tiny
 
 ## Model files and licenses
 
@@ -140,4 +201,12 @@ Kokoro; do not try to force it.
   GPL-3.0; keep the NOTICE/source offer.
 - Kokoro: MLX/ONNX weights + `voices-v1.0.bin`; Apache-2.0.
 - Piper: voice `.onnx` + `.json`; MIT runtime, per-voice license.
+- tiny-ava v2: `onnx/tiny-ava-v2.onnx` 34.4 MB (SHA-256
+  `ee49d4f51882cd7acbcd28ce7ace570e47897018d03db410b6b883bcc818bed2`),
+  `onnx/tiny-ava-v2.json`, Persian G2P tiny (8.4 MB int8) + English lexicon;
+  **CC BY 4.0**, code Apache-2.0; attribution required.
+- Cilla Mini/Lite/Cilla: Pocket TTS safetensors + prompts; **CC BY-NC 4.0**
+  (commercial license available); gated repos — accept terms before download.
+- Nemotron ASR Farsi: 0.6B `.nemo` / Transformers weights; **OpenMDW 1.1**;
+  derivative of `nvidia/nemotron-3.5-asr-streaming-0.6b`.
 - Models are downloaded/cached, never committed.

@@ -50,6 +50,12 @@ Kokoro MLX is the fastest Mac option, Kokoros CUDA is the fastest Linux option,
 and Piper is the only small, fast Persian option. They sit behind one
 `TtsEngine` trait; the rest of the app does not know which one is running.
 
+> **Bake-off note:** `tiny-ava v2` (8.2M, 34 MB ONNX, bilingual EN+FA, CC BY
+> 4.0, 34× realtime CPU) may replace the whole Kokoro + Piper split with one
+> ONNX engine in Rust or the WebView. `cilla-mini`/`cilla-lite` are the
+> Persian-only quality challengers. ADR-018 decides; do not hard-code the
+> platform matrix until the results are in.
+
 ## Components
 
 | Component | Where | Responsibility |
