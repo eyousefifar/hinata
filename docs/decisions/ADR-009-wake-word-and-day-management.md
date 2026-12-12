@@ -17,8 +17,9 @@ commands, UI, and models were removed.
 
 ## Day management
 
-- **Mac-local SQLite** (`assistant.rs`, rusqlite bundled) — works offline,
-  private; no sync (ADR-013). Tables: tasks, events, memories, alarms.
+- **Device-local SQLite** (`assistant.rs`, rusqlite bundled) — works offline,
+  private; no sync (ADR-013). Tables: tasks, events, memories, alarms; focus
+  sessions are added by ADR-017.
 - **Nine rig tools** over the store: add/list/complete tasks, add/list
   events, remember/recall, set/list alarms. Recall is LIKE+fuzzy; no
   semantic embeddings.

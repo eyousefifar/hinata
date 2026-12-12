@@ -1,7 +1,8 @@
 # ADR-011 — Forced tool choice on routed turns + system prompt v2
 
 Date: 2026-10-26. Status: accepted. Overrides the old ADR-007 routing rule
-(ADR-007 was deleted by ADR-013).
+(ADR-007 was deleted by ADR-013). The tool set is now chosen per intent; see
+ADR-017.
 
 ## Context
 

@@ -1,82 +1,180 @@
-# Agent and model
+# Agent and tools
 
-The agent is a tool loop over the local day store. It is not a coding agent,
-a multi-device coordinator, or a web-search assistant (ADR-013).
+The agent is a small, deterministic router plus a rig tool loop over the local
+day store. It is **active**: it acts when invoked. It is **not proactive**: no
+wake word, no background listening, no unsolicited advice. User-set alarms and
+focus timers are the only things allowed to speak on their own.
 
 ## Model server
 
-Pinned CUDA llama.cpp on `sixpath`, Empero **Qwen3.8-9B distil Q4_K_M**.
-Deployment lives at `~/Apps/empero-ai-qwen3.8` (Docker Compose,
-`restart: unless-stopped`). The Mac reaches it over an SSH tunnel:
-`127.0.0.1:18091` → `sixpath:8091`.
-
-Measured on the RTX 3080 8 GB (2026-10-24):
+Pinned CUDA llama.cpp, Empero **Qwen3.8-9B distil Q4_K_M**, on `sixpath`
+(loopback `:8091`; the Mac reaches it through `:18091`). A local llama.cpp is a
+valid alternative for a Linux-only machine; the endpoint is configurable.
 
 | Item | Measured |
 |---|---|
-| First token (warm, prompt-cached) | **0.03–0.05 s** |
+| First token (warm) | **0.03–0.05 s** |
 | Generation | **86–90 tok/s** |
-| VRAM: chat + embedding | ≈ 5,967 MiB of 8,192 MiB |
-| Endpoint | `http://127.0.0.1:8091/v1` (loopback only) |
-| Model ID | `qwen3.8-9b-distill-q4km` |
+| VRAM (chat + embedding) | ≈ 5,967 MiB of 8,192 |
+| Model id | `qwen3.8-9b-distill-q4km` |
 
 - `chat_template_kwargs {enable_thinking:false}` is required; otherwise the
-  distil burns the token budget on `reasoning_content` before answering.
-  `reasoning_budget:0` and `/no_think` do **not** work on this deployment.
+  distil burns the budget on `reasoning_content`.
 - Cap `max_tokens` (≈ 500) on the voice path.
-- Lifecycle: `bash ~/Apps/empero-ai-qwen3.8/scripts/service.sh
-  {up|down|status|health|logs}`.
-- Ollama is not used.
+- `HINATA_AGENT=0` falls back to plain streaming chat.
 
-## Agent loop
+## Active vs proactive
 
-`app/src-tauri/src/agent/` uses **rig 0.45** to run a multi-turn tool loop
-against the llama.cpp server. The stream is bridged into the voice pipeline:
-text deltas feed the sentence splitter; tool calls surface as UI chips and
-never as speech.
+| Allowed | Not allowed |
+|---|---|
+| Respond to hotkey/PTT | Wake word / always-on mic |
+| Answer “what’s today?” on request | Automatic morning brief on launch |
+| Start/end a focus session the user asked for | “You’ve been distracted” nudges on its own |
+| Fire a user-set alarm/timer | Suggest tasks or interrupt with ideas |
 
-- **Intent router:** tool schemas cost ~350 prompt tokens (~800 ms first
-  token on the 8 GB card), so tools attach only when the utterance plausibly
-  needs them. Day/time words bias toward recall; false positives cost
-  latency, false negatives cost a retry.
-- **Forced tool choice:** on routed turns, `tool_choice: Required` (ADR-011).
-  The distil otherwise narrates "I've set an alarm…" without calling the
-  tool. Prompt v2 tells it to answer from the tool result and never read
-  back ids.
-- **One prompt source:** `prompt.rs` owns every model-facing word; both the
-  agent and the plain chat engine share the spoken-style rules.
-- **Fallback:** `HINATA_AGENT=0` (or a rig init failure) uses the plain
-  streaming chat client.
+A focus timer is an explicit user action; it may speak when it expires. That is
+still user-scheduled, not proactive.
 
-## Day tools
+## Intent router (deterministic, no LLM)
 
-All tools are typed, validated, and executed against `AssistantStore` on the
+The router runs in Rust before the model. It picks one route and one toolset;
+false positives cost latency, so keep the rules narrow and table-tested.
+
+| Route | Triggers (examples) | What the agent gets |
+|---|---|---|
+| `DayQuery` | “what’s today/next”, “my day”, “my plate”, “list tasks/events”, “what time” | Pre-fetched `day_snapshot` in the prompt; `current_time`; read tools only if a follow-up needs them |
+| `DayWrite` | add/update/complete/delete task, add/update/delete event, remember/forget, set/cancel alarm | Write tools for that noun + forced tool choice |
+| `Focus` | “start focus”, “25 minutes on X”, “I’m distracted”, “what am I working on”, “end focus” | Focus tools + active-session context |
+| `Chat` | everything else | No tools; plain streaming reply |
+| `Destructive` | delete/forget/cancel | `PendingAction`; confirm before executing |
+
+- `DayQuery` deliberately **does not** use a tool round: the snapshot is cheap
+  to fetch and puts the answer in one LLM pass.
+- `DayWrite`/`Focus` force `tool_choice: Required` for the distil (ADR-011).
+- The router is a Rust table of phrases/verbs; tests assert every phrase maps
+  to the expected route.
+
+## Tools (target surface)
+
+All tools are typed, validated in Rust, and executed against the store on the
 blocking pool. The model never gets raw SQL.
 
-| Tool | Args | Effect |
-|---|---|---|
-| `add_task` | title, notes?, due_at?, priority? | Insert a task |
-| `list_tasks` | open_only? (default true) | List tasks |
-| `complete_task` | id | Mark done |
-| `add_event` | title, starts_at, ends_at?, location? | Insert an event |
-| `list_events` | day_offset?, days? | List events in a range |
-| `remember` | fact | Save a lasting fact |
-| `recall` | query | Fuzzy recall (LIKE, newest first) |
-| `set_alarm` | fire_at, message, repeat? | Arm an alarm |
-| `list_alarms` | armed_only? | List alarms |
-| `current_time` | — | Local date/time |
+### Day
 
-Alarms are fired by a 20 s scheduler in the Tauri setup hook; due messages
-are emitted as `assistant_due` and spoken proactively.
+| Tool | Args | Notes |
+|---|---|---|
+| `add_task` | title, notes?, due_at?, priority? | due_at validated |
+| `update_task` | id, title?, notes?, due_at?, priority?, status? | id from a prior list |
+| `complete_task` | id | marks done + completed_at |
+| `delete_task` | id | destructive → confirmation |
+| `list_tasks` | open_only? | read |
+| `add_event` | title, starts_at, ends_at?, location? | starts_at validated |
+| `update_event` | id, … | |
+| `delete_event` | id | confirmation |
+| `list_events` | day_offset?, days? | read |
+| `remember` | fact | |
+| `recall` | query | LIKE, newest first |
+| `forget` | id | confirmation |
+| `set_alarm` | fire_at, message, repeat? | |
+| `list_alarms` | armed_only? | read |
+| `cancel_alarm` | id | confirmation |
+| `current_time` | — | local date/time |
+
+### Focus
+
+| Tool | Args | Notes |
+|---|---|---|
+| `start_focus` | task_id?, title?, minutes? | one active session; default 25 min |
+| `focus_status` | — | active task, elapsed/remaining, distractions |
+| `log_distraction` | note? | increments count; no speech unless asked |
+| `end_focus` | complete_task? | summary: minutes + distractions |
+
+### Context, not a tool
+
+`day_snapshot` is a store query used by:
+- the UI day panel;
+- the `DayQuery` prompt context;
+- the focus strip.
+
+It is not exposed as a model tool by default; exposing it invites a needless
+tool round.
+
+## Confirmation protocol (destructive)
+
+Rust owns the pending action. The model cannot self-confirm.
+
+1. User: “delete the dentist task.”
+2. Router: `Destructive`; model calls `delete_task {id}`.
+3. Rust sees no pending confirmation → returns
+   `needs_confirmation: "Delete “call dentist”?"` and stores `PendingAction`.
+4. User: “yes” / “confirm” → Rust executes the stored action and returns the
+   result. Anything else cancels.
+
+The same pattern applies to `delete_event`, `cancel_alarm`, and `forget`.
+Complete/update are not destructive.
 
 ## Prompt rules
 
-- Replies are spoken aloud: one or two short sentences, plain text, no
-  markdown, no lists, no emoji.
-- Tasks, events, alarms, and saved facts must go through their tools; never
-  claim an action worked without a tool result.
-- No web access in v1. If the answer needs current information, say so.
-- The date is interpolated by `agent_preamble`; never leave `{}` placeholders
-  in model-facing text.
-- No web search in v1. If it returns, it comes back as an explicit tool with
-  its own ADR.
+- You are Hinata, a private, active assistant for the user’s day, tasks, and
+  focus.
+- Reply in the user’s language (English or Persian); one or two short spoken
+  sentences; plain text; no markdown/lists/emoji.
+- Day context is provided. Never invent tasks, events, or alarms.
+- Writes go through tools; never claim an action without a tool result.
+- Do not read ids back unless the user asks; use titles.
+- No web access; say so if the answer needs current internet information.
+- If the request is ambiguous, ask one short clarifying question instead of
+  guessing.
+
+The preamble carries: local date/time, selected language, active focus session
+(if any), and the `day_snapshot` for `DayQuery`.
+
+## Tool-call reliability
+
+- Keep each route’s toolset to 3–6 tools; schemas cost prompt tokens and
+  latency.
+- Force tool choice on write/focus routes; the distil narrates instead of
+  calling when left to itself (ADR-011).
+- Validate every arg in Rust: dates, ids, ranges, empty strings.
+- Return compact, speech-friendly results; errors are structured and
+  apologize cleanly.
+- Max 4 model turns; no nested agents.
+- Log: route, toolset, tool calls/args/results, first-token and total ms.
+- Eval set: 40 EN + 40 FA utterances with expected intent/tool/args; target
+  ≥ 90% correct. Run after every prompt/tool change.
+
+## Code layout (target)
+
+```
+src-tauri/src/
+  store/        tasks.rs events.rs memories.rs alarms.rs focus.rs snapshot.rs
+  agent/
+    intent.rs   route + toolsets + tests
+    mod.rs      rig loop, streaming, cancellation
+    prompt.rs   every model-facing word
+    tools/      day.rs focus.rs memory.rs
+    confirm.rs  PendingAction
+  stt/          trait, tinyasr, parakeet (optional), router
+  tts/          trait, kokoro_mlx, kokoros, piper, say, router
+  chat/         client, sse, splitter
+  commands.rs   IPC surface
+  config.rs     endpoints, model paths, language/voice defaults
+  lib.rs        wiring only
+```
+
+## Tests
+
+- Store unit tests: CRUD, one active focus, alarm fire/repeat, snapshot.
+- Router table tests: every phrase → expected route/toolset.
+- Confirmation tests: no delete without pending + yes; cancel path.
+- Fake `ChatEngine` that emits a tool call → the loop executes it.
+- Live `add_task` (ignored by default; needs `:18091`).
+- Tool-arg validation tests.
+- EN/FA eval set (40 + 40) with a recorded pass rate.
+
+## What is deliberately absent
+
+- Shell/system control, coding agents, `omp` delegation.
+- Web search and page fetch.
+- Wake word, VAD-triggered capture, proactive suggestions.
+- Cross-device sync, server, PWA, protocol.

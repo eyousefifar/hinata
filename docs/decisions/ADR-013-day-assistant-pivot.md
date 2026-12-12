@@ -1,6 +1,12 @@
-# ADR-013 — Lean day/data assistant: one Mac, one local DB
+# ADR-013 — Lean day/data assistant: local DB, Mac + Linux
 
 Date: 2026-12-13. Status: accepted (user decision).
+
+> Update 2026-12-13 (design pass): the target is now an **active** focus/day
+> assistant on Mac + Linux. See ADR-014 (tinyasr EN+FA), ADR-015
+> (Kokoro/Piper TTS), ADR-016 (no wake word / no proactive speech), ADR-017
+> (focus sessions + intent/tool surface). ADR-004, ADR-010, and ADR-012 were
+> deleted; their surviving rules are in `docs/architecture.md`.
 
 ## Context
 
@@ -44,6 +50,9 @@ be as small as the working product.
 | `docs/decisions/ADR-003-llm-qwen35-9b.md` | Superseded by ADR-006 |
 | `docs/decisions/ADR-005-model-lineup-revision.md` | Superseded by ADR-006 |
 | `docs/decisions/ADR-007-agent-rig-searxng.md` | Web search removed; rig usage moved to `docs/agent.md` |
+| `docs/decisions/ADR-004-stt-parakeet-cpp.md` | Superseded by ADR-014 (tinyasr EN+FA) |
+| `docs/decisions/ADR-010-sidecars-not-embedded.md` | Sidecar rules moved to `docs/architecture.md` |
+| `docs/decisions/ADR-012-turn-pipeline-supervised-sidecars.md` | Turn-pipeline rules moved to `docs/architecture.md` |
 | `app/sidecars/tts/` | Retired Kokoro ONNX CPU path (2872 ms, over budget) |
 | `app/src-tauri/src/agent/text.rs` | Only used by `fetch_page` |
 | `web_search` / `fetch_page` tools | Not "my data"; remove the SearXNG dependency |
@@ -52,7 +61,7 @@ be as small as the working product.
 
 `GOAL.md`, `STATE.md`, `TODO.md`, `docs/architecture.md`,
 `docs/architecture/layers.md`, `docs/agent.md`, `docs/voice.md`,
-`docs/testing.md`, and ADRs 001, 004, 006, 008, 009, 010, 011, 012, 013.
+`docs/testing.md`, and ADRs 001, 006, 008, 009, 011, 013, 014, 015, 016, 017.
 
 ## Consequences
 

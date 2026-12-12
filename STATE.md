@@ -3,82 +3,77 @@
 > Update this file at the end of every work session. Keep it short and factual.
 > Format: status per component, then "known broken", then "next".
 
-Last updated: 2026-12-13 (lean day-assistant pivot — ADR-013; superseded
-network/PWA/coding/web-search scope deleted, voice-first loop and local day
-store kept)
+Last updated: 2026-12-13 (design pass: active focus assistant, tinyasr EN+FA,
+Kokoro-English/Piper-Persian TTS, cross-platform Mac+Linux; ADR-014…017)
 
 ## Component status
 
 | Component | Status | Notes |
 |---|---|---|
-| Planning docs | **lean** | `GOAL.md`, `STATE.md`, `TODO.md`, `docs/architecture.md`, `docs/agent.md`, `docs/voice.md`, `docs/testing.md`, `docs/architecture/layers.md`, active ADRs only |
-| Mac app (`app/`) | **voice-first capsule; working** | Tauri 2 + React 19 + MobX 7 + Vite; 320×520 frameless translucent capsule; one text flow; CSS orb; PTT is click-to-toggle; App.tsx invoke-free (usecases own IPC); bun store tests 12/12 |
-| STT (Mac) | **warm parakeet-server; English-only** | TDT 1.1B q8 default, 0.6B fallback via `HINATA_STT_MODEL`; e2e median 1099 ms; live partials re-post the growing buffer every 800 ms; NS/AGC disabled in capture |
-| TTS (Mac) | **Kokoro MLX default; `say` fallback** | `app/sidecars/tts-mlx/`; warm synth 287–628 ms/sentence; e2e median 900 ms end-of-speech → first audio, 20/20 |
-| Day store | **working, local SQLite** | `app/src-tauri/src/assistant.rs`: tasks, events, memories, alarms; 9 rig tools; 20 s alarm scheduler speaks proactively; DB at `~/Library/Application Support/com.hinata.mac/hinata.db` |
-| Agent | **rig + day tools + current_time** | `agent/`; forced tool choice on day-ish turns (ADR-011); prompt v2; ThinkFilter; duplicate-sentence guard; `HINATA_AGENT=0` falls back to plain chat |
-| Web search | **removed (2026-12-13)** | SearXNG dependency and `web_search` / `fetch_page` tools deleted in the lean pass |
-| LLM server (sixpath) | **running** | pinned CUDA llama.cpp in Docker, Empero Qwen3.8-9B distil, loopback `:8091`; app uses tunnel `:18091`; ADR-006 |
-| UI day view | **not built** | Day data is reachable only through voice/agent tools; no task/event/alarm dashboard yet |
-| Text input | **not built** | Voice-first v1; text fallback is a TODO |
-| Persian ASR | **not supported** | Parakeet TDT is English-only; candidate engines and WER notes in `docs/voice.md` |
-| Tests | **Rust 30+, bun store 12/12, e2e voice** | `cargo test` in `app/src-tauri`; `bun test` in `app`; `bun e2e/run.mjs 20 [--kokoro]`; `bun e2e/stt-bench.mjs` |
-| Packaging | **release `.app` builds** | 5.25 MB release binary; dmg step fails under automation, the `.app` is fine |
+| Planning docs | **design complete** | `GOAL.md`, `STATE.md`, `TODO.md`, `docs/architecture.md`, `docs/agent.md`, `docs/voice.md`, `docs/testing.md`, `docs/architecture/layers.md`, active ADRs |
+| Mac app (`app/`) | **voice-first capsule; working** | Tauri 2 + React 19 + MobX 7 + Vite; 320×520 frameless; one text flow; CSS orb; PTT is click-to-toggle; App.tsx invoke-free; bun store tests 12/12 |
+| STT (current) | **Parakeet TDT 1.1B q8; English-only** | warm `parakeet-server`; e2e median 1099 ms; 0.6B fallback; partials re-post the growing buffer every 800 ms; NS/AGC off |
+| STT (target) | **tinyasr en-fa; not implemented** | 60M int4, ~29 MB, streaming + VAD + EN/FA; GPL-3.0; locked-language default, auto mode optional; benchmark gate in TODO |
+| TTS English (current) | **Kokoro-82M MLX; working** | `sidecars/tts-mlx/`; warm 287–628 ms/sentence; e2e median 900 ms; `say` fallback |
+| TTS Persian (target) | **Piper `fa_IR`; not implemented** | Kokoro has **no Persian**; Piper is the small CPU option; Linux English target is Kokoros/Crane CUDA |
+| Day store | **working, local SQLite** | tasks, events, memories, alarms; 9 rig tools; 20 s alarm scheduler; DB at `~/Library/Application Support/com.hinata.mac/hinata.db` |
+| Focus sessions | **not implemented** | Design: one active session, task link, planned minutes, distraction count, end summary |
+| Agent (current) | **rig + day tools + current_time** | forced tool choice on routed turns (ADR-011); keyword intent router; `HINATA_AGENT=0` fallback |
+| Agent (target) | **intent → prefetch/context/toolset** | day queries pre-fetch a snapshot; writes force a tool; destructive actions use a Rust-owned pending confirmation; see `docs/agent.md` |
+| Day view / focus strip | **not built** | Day data is reachable only through voice; no dashboard or timer UI |
+| Global hotkey | **not built** | Target: Tauri global shortcut; Wayland caveat; in-app PTT fallback |
+| Web search | **removed** | SearXNG / `web_search` / `fetch_page` deleted in the lean pass |
+| LLM server (sixpath) | **running** | pinned CUDA llama.cpp, Empero Qwen3.8-9B distil, loopback `:8091`; app uses `:18091`; ADR-006 |
+| Tests | **Rust 27 + bun 12 + voice e2e** | `cargo test`; `bun test`; `bun e2e/run.mjs 20 [--kokoro]`; `bun e2e/stt-bench.mjs` (Parakeet) |
+| Packaging | **release `.app` builds** | 5.25 MB release binary; dmg step fails under automation |
+
+## Design decisions (2026-12-13)
+
+- **ADR-013** — lean day/data scope; no server/PWA/protocol/coding agent.
+- **ADR-014** — ASR: `tinyasr en-fa` primary; Parakeet optional English
+  accuracy mode until the benchmark gate; tinyasr is GPL-3.0 and is **not**
+  Telegram.
+- **ADR-015** — TTS: Kokoro for English (MLX on Mac, Kokoros/Crane CUDA on
+  Linux); Piper `fa_IR` for Persian; Piper English as CPU fallback.
+- **ADR-016** — active assistant: global hotkey/PTT, no wake word, no
+  proactive speech; user-set alarms/timers only.
+- **ADR-017** — focus sessions + intent/tool surface; day queries use a
+  pre-fetched snapshot, writes use forced tools, destructive actions confirm.
 
 ## Measured baselines (do not re-derive)
 
-- **STT (Mac M4, Metal):** 1.1B q8 default; e2e median **1099 ms**, 20/20;
-  STT step 327–430 ms. 0.6B v2 fallback: 900 ms e2e, 7.0% WER.
-  1.1B q8 greedy: **0.0% WER** on `say`-synthesized clips; f16 no gain;
-  `--beam-size` is broken (277% WER — never use).
-- **TTS:** Kokoro-82M MLX bf16 on the M4 GPU, voice `af_heart`,
-  **287–628 ms/sentence**; warm e2e **median 900 ms** end-of-speech →
-  first audio, 20/20. Kokoro ONNX CPU was 2872 ms — retired and deleted.
-- **Chat LLM (sixpath, llama.cpp CUDA):** first token **0.03–0.05 s** warm,
-  **86–90 tok/s**; chat + embedding ≈ **5,967 MiB** of 8,192 MiB. Endpoint
-  `http://127.0.0.1:8091/v1`, model id `qwen3.8-9b-distill-q4km`.
-- **In-app selftest** (`HINATA_SELFTEST=1`): STT 314–528 ms, chat first
-  token 58–88 ms, first sentence 336–440 ms, TTS synth 385–564 ms,
-  **TOTAL 1141–1430 ms** (budget 2500).
-- **App release binary:** 5.25 MB (AC < 15 MB, models excluded).
+- **Parakeet 1.1B q8 (current English):** e2e median **1099 ms**, 20/20;
+  STT step 327–430 ms; 0.0% WER on `say` clips; 0.6B 7.0%; `--beam-size`
+  broken (277% WER). Real-mic WER is still a human check.
+- **Kokoro MLX (English):** **287–628 ms/sentence**; e2e median **900 ms**;
+  20/20. Kokoro ONNX CPU was 2872 ms — retired/deleted.
+- **Kokoro languages:** 9 languages, **no Persian** (VOICES.md). Persian
+  needs Piper/other.
+- **tinyasr en-fa (README):** 60M int4, 28.7 MiB gzip; Persian WER
+  **5.87% FLEURS / 14.29% CV** (beam 4), 7.23 / 15.98 greedy. English WER on
+  this model is not published — benchmark before switching.
+- **Chat LLM (sixpath):** first token **0.03–0.05 s** warm, **86–90 tok/s**;
+  chat + embedding ≈ **5,967 MiB** of 8,192. Model `qwen3.8-9b-distill-q4km`.
+- **App release binary:** 5.25 MB.
 
 ## Known broken / pending
 
-1. **Real-mic STT quality is a human check** — synthetic `say` clips score
-   0.0% WER; the real capture chain still needs a 10-utterance mic pass.
-   Diagnostics are in `/tmp/hinata-app.log` and `last-utterance.wav` in the
-   app data dir.
-2. **Barge-in ≤ 200 ms is manual** — code is done (session-token cancel +
-   `chat_cancel`); the stop-feel check is pending.
-3. **Persian is not implemented.** Parakeet is English-only. Do not claim
-   English + Persian until an engine is measured.
-4. **No day dashboard.** Tasks/events/alarms/memories exist in SQLite but are
-   only visible through the conversation; the UI has no day view yet.
-5. **No text input.** The app is voice-only; text fallback is a TODO.
-6. **Playback can hang** if `audio.play()` rejects: `playLoop` has no timeout
-   and swallows the rejection (`app/src/usecases/tts.ts`). Fix with the voice
-   polish pass.
-7. **`printf`/TCC setup** — the dev binary has its mic request attributed to
-   the terminal; run the bundled `.app` and grant the mic once.
-8. **sixpath dependency** — app needs the `:18091` tunnel to sixpath for
-   chat; local day data still opens without it.
-
-## Verified facts (do not re-derive)
-
-- `ssh sixpath@192.168.254.13` works passwordless from the Mac; Docker stack
-  auto-starts; model server lifecycle via
-  `~/Apps/empero-ai-qwen3.8/scripts/service.sh {up|down|status|health|logs}`.
-- sixpath: 16 cores, 31 GB RAM, RTX 3080 Laptop 8 GB; port 8080 is taken by
-  `companyos-envoy`, the model server uses 8091.
-- parakeet.cpp: Metal flag is `-DPARAKEET_GGML_METAL=ON`; CLI is
-  subcommand-based (`transcribe|vad|bench|…`); needs
-  `git submodule update --init --recursive`.
-- Empero distil: reasoning arrives in `reasoning_content`; the voice path
-  needs `chat_template_kwargs {enable_thinking:false}` and capped
-  `max_tokens`; `reasoning_budget:0` and `/no_think` do not work.
+1. **Persian is not implemented.** Current Parakeet is English-only. Do not
+   claim EN+FA until tinyasr (or another Persian engine) is wired and
+   measured.
+2. **No focus sessions, day view, or global hotkey.** The current UI is the
+   voice capsule only.
+3. **Real-mic STT quality is a human check** — synthetic clips are not enough.
+4. **Barge-in ≤ 200 ms is manual.**
+5. **`playLoop` can hang** if `audio.play()` rejects: no timeout, swallowed
+   rejection (`app/src/usecases/tts.ts`).
+6. **TCC/permission** — dev binary mic attribution; run the bundled app.
+7. **sixpath dependency** — chat needs the `:18091` tunnel; day data opens
+   without it.
 
 ## Next
 
-The lean pass is done. Next is [TODO.md](TODO.md) Stage 2: a day dashboard
-(tasks, events, alarms, memories) over the existing SQLite store, then text
-fallback and day-data editing. Persian voice is Stage 5.
+Run the ASR benchmark gate (TODO Stage 2): build tinyasr's C API, record 20
+English + 20 Persian mic utterances, measure WER/latency, and decide whether
+Parakeet remains as an optional English backend. Then wire the TTS router
+(Kokoro/Piper) and focus sessions.

@@ -5,82 +5,130 @@
 
 ## Stages
 
-- [x] **Stage 1 — lean day-assistant repo** (done 2026-12-13)
-- [ ] **Stage 2 — day dashboard** (current)
-- [ ] Stage 3 — day-data editing
-- [ ] Stage 4 — daily brief
-- [ ] Stage 5 — Persian voice
-- [ ] Stage 6 — voice polish + packaging
+- [x] **Stage 1 — design + lean repo** (done 2026-12-13)
+- [ ] **Stage 2 — ASR benchmark gate** (current)
+- [ ] Stage 3 — tinyasr engine + language routing
+- [ ] Stage 4 — TTS router (Kokoro + Piper)
+- [ ] Stage 5 — focus store + day tools
+- [ ] Stage 6 — agent context, toolsets, confirmation
+- [ ] Stage 7 — global hotkey + day/focus UI
+- [ ] Stage 8 — EN/FA e2e + packaging
 
 ---
 
-## Stage 1 — lean day-assistant repo
+## Stage 1 — design + lean repo
 
-- [x] Rewrite `GOAL.md` around the day/data assistant; drop the three-device
-      network, PWA, protocol, server, and coding-agent scope.
-- [x] Delete superseded docs: `docs/protocol.md`,
-      `docs/devices/iphone-pwa.md`, `docs/llm-and-agents.md`,
-      `docs/review-2026-10-25.md`; replace with `docs/agent.md`.
-- [x] Delete superseded ADRs: 002 (LAN transport), 003 (Qwen3.5),
-      005 (model lineup), 007 (rig + SearXNG). Record the supersession in
-      ADR-013.
-- [x] Remove the web-search module: `web_search`, `fetch_page`, SearXNG
-      config, and `agent/text.rs`. Day tools + `current_time` remain.
-- [x] Delete the retired `kokoro-onnx` sidecar (`app/sidecars/tts/`) and its
-      engine branch; MLX Kokoro + `say` remain.
-- [x] Rewrite `README.md`, `AGENTS.md`, `STATE.md`, `TODO.md`,
-      `docs/architecture.md`, `docs/voice.md`, `docs/testing.md`.
-      → AC met: `cargo test` green, `bun test` green, docs reference only
-      files that exist.
+- [x] Pivot to a private, active day/focus assistant (ADR-013/016).
+- [x] Choose tinyasr en-fa as the primary EN+FA ASR candidate (ADR-014).
+- [x] Split TTS by language: Kokoro English, Piper Persian (ADR-015).
+- [x] Define focus sessions and the intent/tool surface (ADR-017).
+- [x] Delete superseded docs/modules: server/PWA/protocol/coding, web
+      search, Kokoro ONNX, opener plugin, default assets.
+- [x] Delete superseded ADRs 002/003/004/005/007/010/012; surviving rules
+      live in `docs/architecture.md` and ADR-014/015/017.
+- [x] Rewrite GOAL/STATE/TODO/README/AGENTS and the design docs.
+- [x] Verify `cargo test`, `bun test`, `bun run build`.
 
-## Stage 2 — day dashboard
+## Stage 2 — ASR benchmark gate
 
-- [ ] Add a read-only `day_snapshot` command (tasks due/open, today's events,
-      armed alarms, recent memories) backed by `AssistantStore`.
-- [ ] Add a "day" view to the app: one scannable list, grouped by
-      task / event / alarm / memory; timings hidden by default.
-- [ ] Toggle between the day view and the live conversation without losing
-      state (or show the day panel above the flow on wide windows).
-- [ ] Empty/loading/offline states: sixpath down still shows local day data.
-      → AC: launch shows today's data; "add a task: buy milk" by voice shows
-      the new task without restarting; no day data means a clean empty state.
+- [ ] Build tinyasr's C API on the Mac (Rust/Cargo, no Python).
+- [ ] Download `en-fa.tzf.gz` + `silero_vad.onnx.gz`; pin checksums;
+      record the GPL-3.0 notice.
+- [ ] Record 20 English + 20 Persian mic utterances at 16 kHz; store the
+      transcripts and the exact clip set under `e2e/fixtures/`.
+- [ ] Add `e2e/asr-bench.mjs`: WER + p50/p95 latency for tinyasr; compare
+      with the current Parakeet English numbers.
+- [ ] Decide: tinyasr-only, or dual-engine (Parakeet English + tinyasr
+      Persian). Record the decision in ADR-014/STATE.
+      → AC: WER and latency table in STATE; go/no-go recorded; no
+      hand-waving.
 
-## Stage 3 — day-data editing
+## Stage 3 — tinyasr engine + language routing
 
-- [ ] Commands: `task_update`, `task_delete`, `event_update`,
-      `event_delete`, `alarm_cancel`, `memory_forget`.
-- [ ] UI affordances for complete / edit / delete / cancel; confirm destructive
-      actions.
-- [ ] Agent tools mirror the same operations (no direct SQL from the UI).
-      → AC: create → edit → complete → delete round-trips for tasks, events,
-      alarms, and memories; restart preserves the result.
+- [ ] Replace the batch `SttEngine` with a streaming trait:
+      `start(config)`, `push(pcm) -> events`, `finish() -> events`.
+- [ ] Implement `TinyAsrEngine` behind the trait (native C API on a worker
+      thread; one warm session; Silero VAD; partial/commit events).
+- [ ] Locked language by default (en or fa); `start_lang` set from the UI.
+      Auto mode passes `en,fa` and shows the detected language.
+- [ ] Keep Parakeet behind a feature/`HINATA_STT=parakeet` only if Stage 2
+      says English needs it.
+- [ ] Partial transcripts update the HUD; final commits once.
+      → AC: 20/20 English and 20/20 Persian commands transcribe; ASR stage
+      ≤ 400 ms p50; no duplicate commits; language switch works in auto mode.
 
-## Stage 4 — daily brief
+## Stage 4 — TTS router (Kokoro + Piper)
 
-- [ ] On first interaction of the day (or explicit "what's today?"), build a
-      brief from the store: overdue tasks, today's events, next alarm, recent
-      memories.
-- [ ] Speak the brief in one or two sentences; never invent items that are
-      not in the snapshot.
-      → AC: a seeded day with 2 overdue tasks, 1 event, and 1 alarm produces a
-      brief naming exactly those; empty day says nothing is scheduled.
+- [ ] `TtsEngine` gains `language`; add `TtsRouter` that picks by sentence
+      script/language and engine availability.
+- [ ] English: Kokoro MLX on Mac; Kokoros/Crane CUDA on Linux; `say` fallback
+      on Mac; Piper English CPU fallback on Linux.
+- [ ] Persian: Piper `fa_IR` (listen-test `gyro`/`amir`; pick one); espeak-ng
+      `fa` available.
+- [ ] Per-sentence routing: Persian script → Piper fa; Latin → English;
+      mixed sentence uses the dominant script.
+- [ ] Warm sidecars at launch; sentence N+1 synthesizes while N plays.
+      → AC: EN and FA replies are audible and intelligible; first audio
+      ≤ 700 ms p50 (Piper) / ≤ 900 ms (Kokoro); no language mix-up in 20
+      replies; barge-in stops both engines.
 
-## Stage 5 — Persian voice
+## Stage 5 — focus store + day tools
 
-- [ ] Choose the engine with a measured comparison: `tinyasr en-fa`
-      (60M int4, ~29 MB, Persian WER 5.87/14.29 FLEURS/CV) vs Whisper
-      large-v3-turbo (2.17 s STT — over the current budget).
-- [ ] Add a language field to `SttEngine` / `stt_final`; route English and
-      Persian; keep the model warm.
-- [ ] Make the WER harness Unicode-safe and add 20 Persian mic utterances.
-      → AC: 20/20 Persian utterances transcribed under the latency budget,
-      with a recorded WER baseline in STATE.md.
+- [ ] Add `focus_sessions`: id, task_id?, started_at, ended_at?,
+      planned_minutes, status (active|done|cancelled), distractions, note.
+- [ ] Store methods: start, status, log_distraction, end, cancel; one active
+      session; task link optional; indexes.
+- [ ] Day snapshot query: open/overdue tasks, today's events, next alarms,
+      active focus, recent memories.
+- [ ] Add focus tools: `start_focus`, `focus_status`, `end_focus`,
+      `log_distraction`.
+- [ ] Add missing day tools: `update_task`, `delete_task`, `update_event`,
+      `delete_event`, `cancel_alarm`, `forget`.
+      → AC: seed a day, start a 25-minute focus on a task, log two
+      distractions, end it; snapshot and summary are correct; restart keeps
+      the session/tasks.
 
-## Stage 6 — voice polish + packaging
+## Stage 6 — agent context, toolsets, confirmation
 
-- [ ] `playLoop` timeout + `audio.play()` rejection handling (no stuck orb).
-- [ ] Push-to-talk hold (or a documented decision to keep toggle).
-- [ ] Barge-in ≤ 200 ms human check.
-- [ ] Real-mic 10-utterance English check; record WER/latency.
+- [ ] Intent router: `DayQuery`, `DayWrite`, `Focus`, `Chat`, `Destructive`;
+      table-driven tests; no LLM call for routing.
+- [ ] DayQuery pre-fetches the snapshot into the prompt; no tool round for
+      “what’s today?”.
+- [ ] DayWrite/Focus attach only the relevant 3–6 tools and force
+      `tool_choice: Required`.
+- [ ] Destructive actions: Rust-owned pending action; the first call returns
+      “confirm delete …”, the next user turn “yes” executes; anything else
+      cancels.
+- [ ] Prompt: reply in the user’s language, one or two spoken sentences, no
+      ids, no web, never claim an action without a tool result.
+- [ ] Tool-call eval set: 40 EN + 40 FA utterances with expected
+      intent/tool/args; log intent, toolset, tool calls, latency.
+      → AC: ≥ 90% correct tool/args on the eval; no unsafe delete without
+      confirmation; “what’s today?” ≤ 2.0 s warm.
+
+## Stage 7 — global hotkey + day/focus UI
+
+- [ ] Tauri global shortcut (`Cmd+Shift+Space` Mac, `Ctrl+Alt+Space` Linux);
+      Wayland portal caveat documented; in-app PTT fallback.
+- [ ] HUD: partial transcript, answer, phase; hold-to-talk (or documented
+      toggle) with barge-in.
+- [ ] Day panel: tasks (open/overdue), events, alarms, memories; complete,
+      delete, reschedule.
+- [ ] Focus strip: current task, elapsed/remaining, distraction count,
+      start/end buttons.
 - [ ] Text input fallback alongside the mic.
-- [ ] Bundled `.app` relaunch, TCC mic grant, release size check.
+      → AC: invoke from another app, speak, get an answer without focusing
+      Hinata; day panel updates from a voice-added task; focus strip counts
+      down; no background mic when idle.
+
+## Stage 8 — EN/FA e2e + packaging
+
+- [ ] Extend `e2e/run.mjs` to a command matrix: add/list/complete task,
+      remember/recall, set alarm, day query, start/end focus — English and
+      Persian.
+- [ ] Assert first-audio median ≤ 2.5 s; fail the run otherwise.
+- [ ] Bundled `.app`/Linux package with sidecars; model download/checksum;
+      GPL notices for tinyasr; release size check.
+- [ ] Real-mic 10-utterance check; barge-in ≤ 200 ms; `playLoop` timeout.
+      → AC: 20/20 EN and 20/20 FA runs pass; packaged app launches and
+      grants the mic once; no orphaned sidecars.

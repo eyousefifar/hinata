@@ -5,65 +5,74 @@
 
 ## Mission
 
-A private, local-first assistant for **my day and my data**.
+A private, **active** voice assistant for my day, my tasks, and my focus.
 
-I talk (or type); it keeps my tasks, events, memories, and alarms, and helps me
-decide what to do next. Voice is the primary interface; **the data is the
-product**.
+I invoke it (global hotkey or push-to-talk); it listens, acts, and answers. It
+knows my tasks, events, alarms, and saved facts, helps me choose what to work
+on, runs focus blocks, and keeps me organized. It does **not** listen in the
+background, wake on a word, or interrupt me with unsolicited suggestions.
 
-- **Mac (M4)** — the app: voice in/out, the local SQLite day store, the UI.
-- **sixpath** — the local llama.cpp model server (the only remote dependency).
+- **Mac (M4)** and **Linux** — the app: voice in/out, local SQLite day store,
+  day/focus UI.
+- **sixpath** — the local llama.cpp model server (or a local llama.cpp on the
+  same machine; the endpoint is configurable).
 - No cloud in the voice or data path.
 
-This is not a general chatbot and not a coding agent. It is the thing that
-knows what is on my plate and helps me get through it.
+It is not a general chatbot and not a coding agent. It is the thing that knows
+what is on my plate and helps me get through it.
 
 ## What it does
 
-1. “What’s on my plate today?” → tasks, events, and alarms for the day.
+1. “What’s on my plate today?” → tasks, events, alarms, active focus.
 2. “Add a task…”, “remind me…”, “remember…”, “when is…?” → writes/reads the
    local day store.
-3. Speaks the answer back; the same data is visible in the app.
-4. Works offline for existing data; model calls fail cleanly when sixpath is
-   down.
+3. “Start a 25-minute focus on X”, “I’m distracted”, “what next?” → focus
+   session state, a short nudge, and a next-action recommendation.
+4. Speaks the answer back; the same data is visible in the app.
+5. Works offline for existing data; model calls fail cleanly when the LLM
+   endpoint is down.
 
 ## Hard constraints (do not violate)
 
-1. **Local-first data.** Tasks, events, memories, and alarms live in SQLite on
-   the Mac. No cloud sync.
-2. **8 GB VRAM on sixpath.** LLM weights at Q4 ≤ 6 GB, leaving room for KV
-   cache.
-3. **Mac 16 GB unified memory.** Voice sidecars together ≤ 3 GB.
-4. **Latency budget:** ≤ 2.5 s median from end-of-speech to first spoken word.
-   Streaming at every stage.
-5. **Voice-first.** Push-to-talk is the v1 voice interaction; a text input is
-   the required fallback before v1 ships.
-6. **English now; Persian next.** The current Parakeet STT path is
-   English-only — a known gap, not a done feature. See `docs/voice.md`.
-7. **Small app.** Tauri + sidecars; no Electron, no server, no PWA.
+1. **Active, not proactive.** No wake word, no always-on mic, no unsolicited
+   speech. User-invoked commands and user-set alarms/focus timers only.
+2. **Local-first data.** Tasks, events, memories, alarms, and focus sessions
+   live in SQLite on the machine. No cloud sync.
+3. **Languages: English + Persian.** Both ASR and TTS must work in both.
+   The current English-only Parakeet path is a known gap.
+4. **Latency:** ≤ 2.5 s median from end-of-speech to first spoken word.
+5. **8 GB VRAM on sixpath.** LLM weights at Q4 ≤ 6 GB. On a local Linux GPU,
+   the same cap applies.
+6. **Mac 16 GB unified memory.** Voice engines together ≤ 3 GB.
+7. **Small app.** Tauri + a small number of sidecars; no Electron, no server,
+   no PWA.
 
 ## Success criteria (v1)
 
-1. “What’s today?” by voice returns the correct task/event/alarm summary in
-   ≤ 2.5 s median.
-2. Add/complete a task, add an event, remember a fact, and set an alarm by
-   voice; all survive restart.
-3. The app shows a day view: tasks, events, alarms, memories.
-4. sixpath down → the app still opens and shows local day data; the voice
-   answer says it is offline.
-5. Rust unit/integration, bun store tests, and the voice e2e pass.
-6. Persian speech works end-to-end (second milestone).
+1. Global hotkey (or PTT) → speak → answer in ≤ 2.5 s median, in English and
+   Persian.
+2. “What’s today?” returns the correct task/event/alarm/focus summary in one
+   turn.
+3. Add/complete/update a task, add an event, remember a fact, set an alarm,
+   and start/end a focus session by voice; all survive restart.
+4. The app shows a day view and a focus strip: tasks, events, alarms, current
+   focus, remaining time, distraction count.
+5. Destructive voice actions require an explicit confirmation.
+6. No background listening; no autonomous speech; user-set timers still fire.
+7. Rust unit/integration, bun store tests, and EN/FA voice e2e pass.
 
 ## Non-goals (v1)
 
-- iPhone PWA, `hinata-server`, LAN discovery, pairing, WSS.
-- `omp` / coding-agent delegation.
-- Wake word or hands-free listening (PTT only).
-- Web search (removed in the lean pass; may return as an explicit tool).
-- Multi-user, Android, Windows, cloud LLM in the voice path.
-- Linux voice deployment.
+- Wake word, hands-free listening, proactive coaching/notifications.
+- Web search, coding agents, shell/system control, `omp`.
+- iPhone PWA, `hinata-server`, LAN discovery/pairing/WSS.
+- Multi-user, Android, Windows.
+- Cloud LLM in the voice path.
+- A single voice that switches mid-sentence between English and Persian;
+  sentence-level language routing is enough.
 
 ## Current stage
 
 See [STATE.md](STATE.md). The ladder lives in [TODO.md](TODO.md):
-lean → day dashboard → day editing → daily brief → Persian voice → polish.
+design → ASR benchmark/swap → TTS router → focus store/tools → agent context
+→ global hotkey/day UI → e2e.
