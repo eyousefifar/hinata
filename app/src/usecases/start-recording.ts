@@ -12,7 +12,7 @@ export async function startRecording(): Promise<void> {
   sessionStore.clearLive();
   try {
     await capture.start();
-    sessionStore.turnActive = true;
+    sessionStore.beginTurn();
     sessionStore.setPhase("recording");
     startPartials();
   } catch (e) {

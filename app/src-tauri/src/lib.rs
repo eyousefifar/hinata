@@ -20,6 +20,7 @@ mod wav;
 
 pub(crate) use logging::app_log;
 
+use tauri::webview::{PermissionKind, PermissionResponse};
 use agent::RigAgentEngine;
 use chat::{ChatEngine, LlamaChatEngine};
 use commands::AppState;
@@ -217,6 +218,12 @@ pub fn run() {
     spawn_warm_chain(tts.clone(), warm_stt);
 
     let builder = tauri::Builder::default()
+        .on_permission_request(|_webview, kind| match kind {
+            // WebKitGTK asks before getUserMedia; allow the mic for this
+            // local, single-window app. Camera/other prompts stay default.
+            PermissionKind::Microphone => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
         .manage(AppState { stt, tts, chat: chat_engine, cancel })
         .invoke_handler(tauri::generate_handler![
             commands::stt_partial,

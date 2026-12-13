@@ -63,6 +63,14 @@ export class SessionEntity {
     this.tEndSpeech = Date.now();
   }
 
+  beginTurn(): void {
+    this.turnActive = true;
+  }
+
+  endTurn(): void {
+    this.turnActive = false;
+  }
+
   /** Finalize the live turn: return what was said and clear the live block
    *  atomically — the fix for the doubled-render class of bug. */
   finalizeTurn(): CommittedTurn {

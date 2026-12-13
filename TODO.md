@@ -39,6 +39,8 @@
       English WAV over HTTP; Cilla sidecar JSON round-trip works.
 - [x] Live app selftest: TTS seed → tinyasr → chat → TTS, TOTAL 2474 ms;
       UI renders with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
+- [x] WebKitGTK mic permission: Tauri `on_permission_request` allows
+      Microphone; `getUserMedia` recorded 2.3 s. Speak button unblocked.
 - [ ] Bundle/launch notes: Cilla `.venv`/`model/` and Kokoros env paths.
       → AC: EN and FA replies are audible; first audio ≤ 900 ms; no orphaned
       sidecars; missing Cilla model gives a clear error.

@@ -26,7 +26,7 @@ export async function stopRecording(): Promise<void> {
     sessionStore.setTranscript(res.text);
     sessionStore.setTiming("sttMs", res.elapsed_ms);
     if (!res.text) {
-      sessionStore.turnActive = false;
+      sessionStore.endTurn();
       sessionStore.setPhase("idle");
       return;
     }

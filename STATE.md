@@ -55,6 +55,11 @@ Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
   (process + model load + transcribe) **380 ms** English / **374 ms** Persian;
   warm short-clip transcription **50 ms / 42 ms**. Model ~28.7 MiB gzip;
   GPL-3.0. Sidecar now resamples 24 kHz TTS WAVs to 16 kHz.
+- **Microphone permission (Linux):** the speak button failed with
+  `NotAllowedError`; fixed with Tauri `on_permission_request` allowing
+  `PermissionKind::Microphone` (WebKitGTK). A dev probe recorded 2.3 s
+  (`rms=0.3568`, peak 1.0); tinyasr returned empty on the silence. The button
+  path is now unblocked.
 - **TTS router real smoke:** Kokoro English + Cilla Persian both produced
   non-trivial WAVs through the app's `TtsRouter`; Cilla loaded the gated model
   and returned a 3.8 s Persian WAV. Cilla 100M, 24 kHz, CC BY-NC.
@@ -75,8 +80,8 @@ Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
 3. **ASR is batch-per-request**, not native streaming partials: partials
    re-post the growing buffer every 800 ms. Works, but not the final latency
    shape.
-4. **No real-mic WER** for English/Persian yet; the live selftest used TTS
-   audio.
+4. **No real-mic WER** for English/Persian yet; the live selftest and mic
+   probe used TTS audio / silence.
 5. **Port 8091 is occupied by an unrelated Ball static server** on this
    machine; llama.cpp was run on **8092** for the live test. The app default
    remains `:18091` for the Mac tunnel.
