@@ -241,11 +241,26 @@ fn selftest_body(
         app_log(&format!("[selftest] {label} {ms}ms"));
     };
     let t0 = std::time::Instant::now();
-    let wav = config::repo_path("models/sample.wav");
-    let tr = stt.transcribe(&wav).map_err(|e| {
+    // Self-contained seed: synthesize English, feed it back through ASR.
+    let seed = std::env::temp_dir().join(format!(
+        "hinata-selftest-seed-{}.wav",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let seed_ms = tts
+        .speak("Hello, this is a Hinata self test.", &seed.to_string_lossy())
+        .map_err(|e| {
+            app_log(&format!("[selftest] seed tts failed: {e}"));
+            e.to_string()
+        })?;
+    step("tts seed".into(), seed_ms);
+    let tr = stt.transcribe(&seed.to_string_lossy()).map_err(|e| {
         app_log(&format!("[selftest] STT failed: {e}"));
         e.to_string()
     })?;
+    let _ = std::fs::remove_file(&seed);
     step(format!("stt {:?}", tr.text), tr.elapsed_ms);
 
     let t1 = std::time::Instant::now();

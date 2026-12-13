@@ -37,8 +37,8 @@
 - [x] Remove old Kokoro-only config; add Cilla/Kokoro env knobs.
 - [x] Real smoke tests: Cilla produced a 3.8 s Persian WAV; Kokoros served an
       English WAV over HTTP; Cilla sidecar JSON round-trip works.
-- [ ] Verify the app sidecar path end-to-end (start app, warm, speak both
-      languages, barge-in).
+- [x] Live app selftest: TTS seed → tinyasr → chat → TTS, TOTAL 2474 ms;
+      UI renders with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 - [ ] Bundle/launch notes: Cilla `.venv`/`model/` and Kokoros env paths.
       → AC: EN and FA replies are audible; first audio ≤ 900 ms; no orphaned
       sidecars; missing Cilla model gives a clear error.

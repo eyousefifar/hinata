@@ -24,7 +24,7 @@ Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
 | Global hotkey | **not built** | Target: Tauri global shortcut; Wayland caveat |
 | Web search | **removed** | SearXNG / `web_search` / `fetch_page` deleted |
 | LLM server (sixpath) | **running** | pinned CUDA llama.cpp, Empero Qwen3.8-9B distil, loopback `:8091`; app uses `:18091`; ADR-006 |
-| Tests | **Rust 29 + bun 12; real smoke passed** | `cargo test`; `bun test`; real `TtsRouter` (Kokoro English + Cilla Persian) passed; real tinyasr English/Persian passed |
+| Tests | **Rust 30 + bun 12; live selftest passed** | `cargo test`; `bun test`; app selftest TOTAL **2474 ms** (TTS seed 748 + STT 109 + chat 1032 + TTS 584) |
 | Packaging | **release `.app` builds** | 5.25 MB release binary; Cilla/Kokoros sidecars need bundling notes |
 
 ## Accepted stack (2026-12-13)
@@ -43,14 +43,21 @@ Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
 
 ## Measured / verified (2026-12-13)
 
+- **App launched (Linux/X11):** UI renders; WebKitGTK needs
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` on this NVIDIA/Wayland box.
+- **Live selftest:** TTS seed 748 ms → STT 109 ms → chat first sentence
+  1032 ms (first token 729 ms) → TTS 584 ms; **TOTAL 2474 ms**. STT returned
+  `"Hello, this is a Hinata self-test."`; chat replied
+  `"Hello! I'm ready to help you with your day."`
 - **tinyasr sidecar:** loads `en-fa` (langs `en`, `fa`); cold request
   (process + model load + transcribe) **380 ms** English / **374 ms** Persian;
   warm short-clip transcription **50 ms / 42 ms**. Model ~28.7 MiB gzip;
-  GPL-3.0.
+  GPL-3.0. Sidecar now resamples 24 kHz TTS WAVs to 16 kHz.
 - **TTS router real smoke:** Kokoro English + Cilla Persian both produced
   non-trivial WAVs through the app's `TtsRouter`; Cilla loaded the gated model
   and returned a 3.8 s Persian WAV. Cilla 100M, 24 kHz, CC BY-NC.
-- **Kokoros:** `koko openai` served a short English WAV over HTTP on `:18093`.
+- **Kokoros:** `koko openai` served a WAV over HTTP on `:18093`; the response
+  needed `response_format: "wav"` (default was MP3) and RIFF size fixing.
 - **Kokoro MLX (English, earlier):** 287–628 ms/sentence; e2e median 900 ms.
 - **Chat LLM (sixpath):** first token 0.03–0.05 s warm, 86–90 tok/s;
   chat + embedding ≈ 5,967 MiB of 8,192. Model `qwen3.8-9b-distill-q4km`.
@@ -58,26 +65,26 @@ Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
 
 ## Known broken / pending
 
-1. **App end-to-end not rerun after the stack swap.** `cargo test` is green
-   (29 pass), but the real app has not yet warmed Kokoro + Cilla + tinyasr and
-   spoken a turn.
-2. **Cilla is not bundled.** `model/` and `.venv/` are git-ignored; setup uses
+1. **Cilla is not bundled.** `model/` and `.venv/` are git-ignored; setup uses
    `~/hf_access_token`. A missing model/venv gives a clean error but breaks
    Persian TTS.
-3. **Kokoros env is machine-specific.** `HINATA_KOKO_ENV/BIN/CWD` default to
+2. **Kokoros env is machine-specific.** `HINATA_KOKO_ENV/BIN/CWD` default to
    `~/Apps/hinata-voice/...`; bundle/launch notes are pending.
-4. **ASR is batch-per-request**, not native streaming partials: partials
+3. **ASR is batch-per-request**, not native streaming partials: partials
    re-post the growing buffer every 800 ms. Works, but not the final latency
    shape.
-5. **No real-mic WER** for English/Persian yet; the smoke clips are TTS-made.
-6. **Parakeet is gone**, but historical mentions remain in ADR-013/014 and
-   the bake-off template. Active config/code/e2e no longer use it.
-7. **`playLoop` can hang** if `audio.play()` rejects; no timeout.
-8. **No focus sessions, day view, or global hotkey.**
+4. **No real-mic WER** for English/Persian yet; the live selftest used TTS
+   audio.
+5. **Port 8091 is occupied by an unrelated Ball static server** on this
+   machine; llama.cpp was run on **8092** for the live test. The app default
+   remains `:18091` for the Mac tunnel.
+6. **`playLoop` timeout fixed**, but no regression test for a rejected
+   `audio.play()` yet.
+7. **No focus sessions, day view, or global hotkey.**
 
 ## Next
 
-1. Run the real app: warm both TTS engines + tinyasr, speak one English and
-   one Persian turn, check barge-in and logs.
-2. Then optimize: one warm contract, timeout kills, `playLoop` timeout.
+1. Set the app's chat endpoint for this machine (`HINATA_CHAT_URL=…
+   :8092/v1`) or free `:8091`; keep llama.cpp running.
+2. Real-mic English and Persian turns; check barge-in.
 3. Then focus store/tools and the day/focus UI.

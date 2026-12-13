@@ -472,15 +472,43 @@ impl TtsEngine for KokoroHttpEngine {
                 "model": "tts-1",
                 "input": text,
                 "voice": "af_heart",
+                "response_format": "wav",
             }))
             .send()?
             .error_for_status()?
             .bytes()?;
+        let mut bytes = bytes.to_vec();
+        normalize_wav_sizes(&mut bytes);
         if bytes.len() < 44 {
             anyhow::bail!("kokoros returned an empty wav ({} bytes)", bytes.len());
         }
         std::fs::write(out_path, &bytes)?;
         Ok(t0.elapsed().as_millis() as u64)
+    }
+}
+
+/// Kokoros streams WAV with placeholder RIFF/data sizes (`0xFFFFFFFF`).
+/// Patch them so hound/ffmpeg/WebAudio accept the file.
+fn normalize_wav_sizes(bytes: &mut [u8]) {
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return;
+    }
+    let riff = (bytes.len() - 8) as u32;
+    bytes[4..8].copy_from_slice(&riff.to_le_bytes());
+    let mut i = 12;
+    while i + 8 <= bytes.len() {
+        let id = &bytes[i..i + 4];
+        let size = u32::from_le_bytes([bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]]);
+        if id == b"data" {
+            let actual = (bytes.len() - (i + 8)) as u32;
+            bytes[i + 4..i + 8].copy_from_slice(&actual.to_le_bytes());
+            return;
+        }
+        let step = 8usize.saturating_add(size as usize);
+        if size == u32::MAX || step < 8 || i + step > bytes.len() {
+            return;
+        }
+        i += step;
     }
 }
 
@@ -610,6 +638,26 @@ for line in sys.stdin:
         assert_eq!(std::fs::read(&out).unwrap(), b"fa");
         assert_eq!(en.calls.load(Ordering::Relaxed), 1);
         assert_eq!(fa.calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn normalizes_placeholder_riff_sizes() {
+        let mut w = Vec::new();
+        w.extend_from_slice(b"RIFF");
+        w.extend_from_slice(&u32::MAX.to_le_bytes());
+        w.extend_from_slice(b"WAVEfmt ");
+        w.extend_from_slice(&16u32.to_le_bytes());
+        w.extend_from_slice(&[0u8; 16]);
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&u32::MAX.to_le_bytes());
+        w.extend_from_slice(&[1u8, 2, 3, 4]);
+        normalize_wav_sizes(&mut w);
+        assert_eq!(u32::from_le_bytes(w[4..8].try_into().unwrap()), 40);
+        let data = w.windows(4).position(|x| x == b"data").unwrap();
+        assert_eq!(
+            u32::from_le_bytes(w[data + 4..data + 8].try_into().unwrap()),
+            4
+        );
     }
 
     #[test]

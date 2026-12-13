@@ -43,9 +43,6 @@ fn read_wav(path: &str) -> anyhow::Result<Vec<f32>> {
     if spec.channels != 1 {
         bail!("expected mono, got {} channels", spec.channels);
     }
-    if spec.sample_rate != 16_000 {
-        bail!("expected 16 kHz, got {} Hz", spec.sample_rate);
-    }
     let samples = match spec.sample_format {
         hound::SampleFormat::Int => {
             if spec.bits_per_sample != 16 {
@@ -60,7 +57,29 @@ fn read_wav(path: &str) -> anyhow::Result<Vec<f32>> {
             .samples::<f32>()
             .collect::<Result<Vec<_>, _>>()?,
     };
-    Ok(samples)
+    if spec.sample_rate == 16_000 {
+        Ok(samples)
+    } else {
+        Ok(resample(&samples, spec.sample_rate, 16_000))
+    }
+}
+
+/// Linear resample; enough for TTS output and non-16k test WAVs.
+fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == to || x.is_empty() {
+        return x.to_vec();
+    }
+    let out_len = ((x.len() as f64) * (to as f64) / (from as f64)).round() as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let src = i as f64 * (from as f64) / (to as f64);
+        let k = src.floor() as usize;
+        let f = (src - k as f64) as f32;
+        let a = x.get(k).copied().unwrap_or(0.0);
+        let b = x.get(k + 1).copied().unwrap_or(a);
+        out.push(a + (b - a) * f);
+    }
+    out
 }
 
 fn join_words(words: &[tinyasr::Word]) -> String {

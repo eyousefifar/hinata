@@ -49,6 +49,10 @@ Linux English TTS uses the Kokoros binary at
 `~/Apps/hinata-voice/Kokoros/target/release/koko` by default;
 `HINATA_KOKO_ENV/BIN/CWD` override it.
 
+On Linux/NVIDIA, WebKitGTK can render a black window; launch with
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` (and optionally
+`WEBKIT_DISABLE_COMPOSITING_MODE=1`). The app was verified with both.
+
 ## Read in this order
 
 1. [GOAL.md](GOAL.md) — mission, constraints, success criteria, non-goals.

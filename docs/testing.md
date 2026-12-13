@@ -28,6 +28,9 @@ engines in smoke/e2e; the day store is tested against in-memory SQLite.
 cd app/src-tauri && cargo test
 cd app && bun test
 cd app && bun run build
+HINATA_SELFTEST=1 HINATA_CHAT_URL=http://127.0.0.1:8092/v1 \
+  GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+  bun tauri dev
 bun e2e/run.mjs 20 --kokoro
 ```
 
