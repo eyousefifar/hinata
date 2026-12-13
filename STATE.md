@@ -3,8 +3,9 @@
 > Update this file at the end of every work session. Keep it short and factual.
 > Format: status per component, then "known broken", then "next".
 
-Last updated: 2026-12-13 (Whisper large-v3-turbo ASR default, tinyasr CPU
-fallback; Kokoro EN + Cilla FA; **model optimization deferred — app first**)
+Last updated: 2026-12-13 (focus sessions + day snapshot shipped; Whisper
+large-v3-turbo ASR default, tinyasr CPU fallback; Kokoro EN + Cilla FA;
+**model optimization deferred — app first**)
 
 ## Component status
 
@@ -19,13 +20,14 @@ fallback; Kokoro EN + Cilla FA; **model optimization deferred — app first**)
 | TTS Persian | **Cilla Lite sidecar; working** | `app/sidecars/tts-cilla`; 100M, 24 kHz, voice prompt, CC BY-NC; gated model installed locally; warm JSON-line Python server |
 | TTS router | **script-based** | Persian script → Cilla; Latin → Kokoro; both warmed at launch |
 | Day store | **working, local SQLite** | tasks, events, memories, alarms; 9 rig tools; 20 s alarm scheduler; DB at `~/Library/Application Support/com.hinata.mac/hinata.db` |
-| Focus sessions | **not implemented** | Design: one active session, task link, planned minutes, distraction count, end summary |
-| Agent | **rig + day tools + current_time** | forced tool choice on routed turns (ADR-011); keyword intent router; `HINATA_AGENT=0` fallback; focus/tool target in ADR-017 |
-| Day view / focus strip | **not built** | Day data is reachable only through voice |
+| Focus sessions | **working** | one active session (DB partial unique index), optional task link, planned minutes, distractions, note; `end_focus` can complete the linked task; 4 rig tools |
+| Day snapshot | **working (query)** | open/overdue tasks, today's events, next 3 alarms, active focus, 5 recent notes; `day_snapshot` IPC; `render()` for prompt/panel |
+| Agent | **rig + day tools + focus tools + current_time** | forced tool choice on routed turns (ADR-011); keyword router picks the day or focus toolset; `HINATA_AGENT=0` fallback |
+| Day view / focus strip | **not built** | Data is available through IPC (`day_snapshot`, `focus_*`); UI is Stage 7 |
 | Global hotkey | **not built** | Target: Tauri global shortcut; Wayland caveat |
 | Web search | **removed** | SearXNG / `web_search` / `fetch_page` deleted |
 | LLM server (sixpath) | **running** | pinned CUDA llama.cpp, Empero Qwen3.8-9B distil, loopback `:8091`; app uses `:18091`; ADR-006 |
-| Tests | **Rust 30 + bun 12; live Whisper selftest passed** | `cargo test`; `bun test`; app selftest **4359 ms** with Whisper (STT 527 + chat 1378 + TTS 1610 + seed 841) |
+| Tests | **Rust 39 + bun 12; live Whisper selftest passed** | `cargo test`; `bun test`; app selftest **4359 ms** with Whisper (STT 527 + chat 1378 + TTS 1610 + seed 841) |
 | Packaging | **release `.app` builds** | 5.25 MB release binary; Cilla/Kokoros sidecars need bundling notes |
 
 ## Accepted stack (2026-12-13)
@@ -99,8 +101,8 @@ fallback; Kokoro EN + Cilla FA; **model optimization deferred — app first**)
    remains `:18091` for the Mac tunnel.
 6. **`playLoop` timeout fixed**, but no regression test for a rejected
    `audio.play()` yet.
-7. **No focus sessions, day view, or global hotkey.** These are now the
-   active work (Stages 5–8).
+7. **No day view or global hotkey.** Focus sessions and the day snapshot now
+   exist in the store and over IPC; the UI and hotkey are Stage 7.
 8. **Release build opens a black window** on this NVIDIA/Wayland box; the dev
    build needs `WEBKIT_DISABLE_DMABUF_RENDERER=1`. Must be fixed before the
    app is usable daily (Stage 8).
@@ -109,11 +111,10 @@ fallback; Kokoro EN + Cilla FA; **model optimization deferred — app first**)
 
 App-first, per ADR-019:
 
-1. **Stage 5** — `focus_sessions` store, day snapshot query, focus tools,
-   missing task/event/alarm CRUD.
-2. **Stage 6** — intent router (`DayQuery`/`DayWrite`/`Focus`/`Chat`/
-   `Destructive`), pre-fetched day snapshot, Rust-owned confirmation.
-3. **Stage 7** — global hotkey, day panel, focus strip, text input, ASR
+1. **Stage 6** — intent router (`DayQuery`/`DayWrite`/`Focus`/`Chat`/
+   `Destructive`), pre-fetched day snapshot in the prompt, Rust-owned
+   confirmation, and the missing CRUD tools (update/delete/forget/cancel).
+2. **Stage 7** — global hotkey, day panel, focus strip, text input, ASR
    language control + `hotwords`/greedy ride-alongs.
-4. **Stage 8** — 200-utterance EN/FA eval set, command matrix, release black
+3. **Stage 8** — 200-utterance EN/FA eval set, command matrix, release black
    window, bundling, first-audio ≤ 900 ms.

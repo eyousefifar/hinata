@@ -1,8 +1,8 @@
-//! The rig tools: current time plus the nine AssistantStore-backed day tools.
-//! The store tools share one shape — typed args, a JSON schema, and a closure
-//! over the SQLite store on the blocking pool — so `store_tool!` generates the
-//! plumbing; the model-facing surface (name, description, schema, formatting)
-//! stays explicit per tool.
+//! The rig tools: current time, the nine AssistantStore-backed day tools, and
+//! the four focus-session tools. The store tools share one shape — typed args,
+//! a JSON schema, and a closure over the SQLite store on the blocking pool — so
+//! `store_tool!` generates the plumbing; the model-facing surface (name,
+//! description, schema, formatting) stays explicit per tool.
 
 use crate::assistant::AssistantStore;
 use chrono::Local;
@@ -362,5 +362,93 @@ store_tool!(
                 .collect::<Vec<_>>()
                 .join("\n")
         })
+    }
+);
+
+// ---- focus tools -----------------------------------------------------------
+//
+// ADR-017: one active session; the store enforces it, so the model gets a
+// clear "already active" answer instead of a second session.
+
+#[derive(Deserialize)]
+pub(crate) struct StartFocusArgs {
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    task_id: Option<i64>,
+    /// Default 25 minutes.
+    #[serde(default)]
+    planned_minutes: Option<i64>,
+}
+
+store_tool!(
+    StartFocus,
+    "start_focus",
+    "Start a focus session. Optional label or task id and planned minutes (default 25). Fails if one is already active.",
+    StartFocusArgs,
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "label": {"type": "string", "description": "what the user is working on"},
+            "task_id": {"type": "integer", "description": "optional existing task to focus on"},
+            "planned_minutes": {"type": "integer", "description": "default 25"}
+        }
+    }),
+    |st: &AssistantStore, a: StartFocusArgs| -> anyhow::Result<String> {
+        let f = st.start_focus(a.task_id, a.label.as_deref(), a.planned_minutes.unwrap_or(25))?;
+        Ok(format!("focus #{} started: {}", f.id, f.summary()))
+    }
+);
+
+store_tool!(
+    FocusStatus,
+    "focus_status",
+    "Report the active focus session: what, planned minutes, elapsed, distractions.",
+    EmptyArgs,
+    serde_json::json!({ "type": "object", "properties": {} }),
+    |st: &AssistantStore, _a: EmptyArgs| -> anyhow::Result<String> {
+        Ok(match st.active_focus()? {
+            Some(f) => f.summary(),
+            None => "no focus session".into(),
+        })
+    }
+);
+
+store_tool!(
+    LogDistraction,
+    "log_distraction",
+    "Record one distraction during the active focus session.",
+    EmptyArgs,
+    serde_json::json!({ "type": "object", "properties": {} }),
+    |st: &AssistantStore, _a: EmptyArgs| -> anyhow::Result<String> {
+        let f = st.log_distraction()?;
+        Ok(format!("logged: {}", f.summary()))
+    }
+);
+
+#[derive(Deserialize)]
+pub(crate) struct EndFocusArgs {
+    #[serde(default)]
+    note: Option<String>,
+    /// Also mark the linked task done.
+    #[serde(default)]
+    complete_task: Option<bool>,
+}
+
+store_tool!(
+    EndFocus,
+    "end_focus",
+    "End the active focus session, with an optional note and an option to mark the linked task done.",
+    EndFocusArgs,
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "note": {"type": "string"},
+            "complete_task": {"type": "boolean", "description": "mark the linked task done"}
+        }
+    }),
+    |st: &AssistantStore, a: EndFocusArgs| -> anyhow::Result<String> {
+        let f = st.end_focus(a.note.as_deref(), a.complete_task.unwrap_or(false))?;
+        Ok(format!("focus ended: {}", f.summary()))
     }
 );

@@ -15,8 +15,8 @@
 - [x] **Stage 2 — TTS: Kokoro English + Cilla Lite Persian** (core done)
 - [x] **Stage 3 — ASR: Whisper default, tinyasr fallback** (core done)
 - [x] **Stage 4 — optimize + clean the voice path** (cleanup done)
-- [ ] **Stage 5 — focus store + day tools** (current)
-- [ ] Stage 6 — agent context, toolsets, confirmation
+- [x] **Stage 5 — focus store + day tools** (done 2026-12-13)
+- [ ] **Stage 6 — agent context, toolsets, confirmation** (current)
 - [ ] Stage 7 — global hotkey + day/focus UI
 - [ ] Stage 8 — EN/FA e2e + packaging
 
@@ -76,10 +76,21 @@
 
 ## Stage 5 — focus store + day tools
 
-- [ ] `focus_sessions` table: one active session, task link, minutes,
-      distractions, end summary.
-- [ ] Day snapshot query; focus tools; missing task/event/alarm CRUD tools.
-      → AC: start → distract ×2 → end round-trip; restart keeps state.
+- [x] `focus_sessions` table: one active session, task link, minutes,
+      distractions, end summary. One-active is enforced by a partial unique
+      index, so a restart or double-tap cannot create two.
+- [x] Store: `start_focus` / `active_focus` / `log_distraction` / `end_focus`
+      (optional linked-task completion); rejects a second session or an
+      unknown task id with a readable message.
+- [x] `DaySnapshot` query: open/overdue tasks, today's events, next 3 alarms,
+      active focus, 5 recent notes; `render()` for prompt and panel.
+- [x] Focus tools (`start_focus`, `focus_status`, `log_distraction`,
+      `end_focus`) attached as their own toolset; day tools stay separate.
+- [x] IPC: `day_snapshot`, `focus_start`, `focus_status`, `focus_distraction`,
+      `focus_end`.
+- [x] Tests: start → distract ×2 → end; one-active; reopen keeps state;
+      unknown task; linked-task completion; snapshot overdue/render.
+      → AC met: round-trip + restart persistence (39 Rust tests green).
 
 ## Stage 6 — agent context, toolsets, confirmation
 

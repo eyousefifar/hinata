@@ -241,7 +241,13 @@ pub fn run() {
             PermissionKind::Microphone => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
         })
-        .manage(AppState { stt, tts, chat: chat_engine, cancel })
+        .manage(AppState {
+            stt,
+            tts,
+            chat: chat_engine,
+            cancel,
+            assistant: assistant_store.clone(),
+        })
         .invoke_handler(tauri::generate_handler![
             commands::stt_partial,
             commands::stt_final,
@@ -251,7 +257,12 @@ pub fn run() {
             commands::history_load,
             commands::history_save,
             commands::log_line,
-            commands::selftest
+            commands::selftest,
+            commands::day_snapshot,
+            commands::focus_start,
+            commands::focus_status,
+            commands::focus_distraction,
+            commands::focus_end
         ]);
     let builder = if let Some(store) = assistant_store {
         builder.setup(move |app| {

@@ -26,8 +26,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc as StdArc;
 use std::time::Instant;
 use tools::{
-    AddEvent, AddTask, CompleteTask, CurrentTimeTool, ListAlarms, ListEvents, ListTasks, Recall,
-    Remember, SetAlarm,
+    AddEvent, AddTask, CompleteTask, CurrentTimeTool, EndFocus, FocusStatus, ListAlarms,
+    ListEvents, ListTasks, LogDistraction, Recall, Remember, SetAlarm, StartFocus,
 };
 
 /// Streams rig's final-answer text through the voice pipeline; tool activity
@@ -43,7 +43,11 @@ pub struct RigAgentEngine {
 /// Lightweight intent router: tool schemas cost ~350 prompt tokens
 /// (~800 ms first token on the 8 GB card), so they attach only when the
 /// utterance plausibly needs them. False negatives cost a retry; false
-/// positives cost latency - this list biases toward recall.
+/// positives cost latency *and* a forced wrong tool call — so the Persian
+/// keywords are deliberately narrow (no bare “کار”/“ساعت”).
+///
+/// This is the seed of ADR-017's table-driven router; Stage 6 replaces it with
+/// route-specific toolsets and a real intent enum.
 fn wants_tools(user_text: &str) -> bool {
     let t = user_text.to_lowercase();
     [
@@ -51,6 +55,20 @@ fn wants_tools(user_text: &str) -> bool {
         "right now", "schedule", "agenda", "calendar", "meeting", "appointment",
         "task", "to-do", "todo", "remind me", "reminder", "remember", "alarm",
         "wake me", "due", "event",
+        // Persian: unambiguous day nouns only.
+        "وظیفه", "یادآور", "آلارم", "جلسه", "تسک", "برنامه",
+    ]
+    .iter()
+    .any(|k| t.contains(k))
+}
+
+/// Focus is its own toolset: four tools, no day tools, so a “start focus”
+/// turn does not carry the whole day schema.
+fn wants_focus(user_text: &str) -> bool {
+    let t = user_text.to_lowercase();
+    [
+        "focus", "distract", "pomodoro", "concentrate", "deep work", "working on",
+        "تمرکز",
     ]
     .iter()
     .any(|k| t.contains(k))
@@ -86,15 +104,19 @@ impl ChatEngine for RigAgentEngine {
                     serde_json::Value::Bool(false),
                 ),
             ));
-        if wants_tools(user_text) {
-            builder = builder
-                .tool(CurrentTimeTool)
-                // The distil narrates instead of calling tools when the
-                // choice is its own (ADR-011); forcing the call fixed it
-                // 2/2 live with clean arguments.
-                .tool_choice(rig::completion::message::ToolChoice::Required);
+        let day = wants_tools(user_text);
+        let focus = wants_focus(user_text);
+        if day {
+            builder = builder.tool(CurrentTimeTool);
         }
-        if let Some(store) = &self.assistant {
+        if let (true, Some(store)) = (focus, self.assistant.as_ref()) {
+            builder = builder
+                .tool(StartFocus(store.clone()))
+                .tool(FocusStatus(store.clone()))
+                .tool(LogDistraction(store.clone()))
+                .tool(EndFocus(store.clone()));
+        }
+        if let (true, Some(store)) = (day, self.assistant.as_ref()) {
             builder = builder
                 .tool(AddTask(store.clone()))
                 .tool(ListTasks(store.clone()))
@@ -105,6 +127,12 @@ impl ChatEngine for RigAgentEngine {
                 .tool(Recall(store.clone()))
                 .tool(SetAlarm(store.clone()))
                 .tool(ListAlarms(store.clone()));
+        }
+        if day || (focus && self.assistant.is_some()) {
+            // The distil narrates instead of calling tools when the
+            // choice is its own (ADR-011); forcing the call fixed it
+            // 2/2 live with clean arguments.
+            builder = builder.tool_choice(rig::completion::message::ToolChoice::Required);
         }
         let agent = builder.max_tokens(500).build();
 
@@ -207,6 +235,46 @@ impl RigAgentEngine {
 
 pub fn build_model() -> anyhow::Result<DynModel<Completion>> {
     Ok(llamacpp::from_env()?.chat(llamacpp::LLAMA_CPP).erase())
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[test]
+    fn focus_phrases_route_to_focus_tools_only() {
+        for s in [
+            "start focus for 25 minutes",
+            "I got distracted again",
+            "deep work on the report",
+            "تمرکز روی گزارش",
+        ] {
+            assert!(wants_focus(s), "{s:?} must route to focus");
+            assert!(!wants_tools(s), "{s:?} must not pull the day toolset");
+        }
+    }
+
+    #[test]
+    fn day_phrases_route_to_day_tools() {
+        for s in [
+            "what's my day",
+            "add a task: buy oat milk",
+            "set an alarm at seven",
+            "وظیفه جدید",
+            "جلسه ساعت چند است",
+        ] {
+            assert!(wants_tools(s), "{s:?} must route to day tools");
+            assert!(!wants_focus(s), "{s:?} must not pull the focus toolset");
+        }
+    }
+
+    #[test]
+    fn chat_stays_tool_free() {
+        for s in ["hello", "how are you", "tell me a joke", "سلام"] {
+            assert!(!wants_tools(s), "{s:?} must not get day tools");
+            assert!(!wants_focus(s), "{s:?} must not get focus tools");
+        }
+    }
 }
 
 // ---- live tests (need the 18091 tunnel up) --------------------------------

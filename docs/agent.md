@@ -61,6 +61,11 @@ blocking pool. The model never gets raw SQL.
 
 ### Day
 
+Implemented today: `current_time`, `add_task`, `list_tasks`, `complete_task`,
+`add_event`, `list_events`, `remember`, `recall`, `set_alarm`, `list_alarms`.
+The remaining rows are the Stage 6 surface (they need the intent router and
+the confirmation protocol below).
+
 | Tool | Args | Notes |
 |---|---|---|
 | `add_task` | title, notes?, due_at?, priority? | due_at validated |
@@ -84,20 +89,25 @@ blocking pool. The model never gets raw SQL.
 
 | Tool | Args | Notes |
 |---|---|---|
-| `start_focus` | task_id?, title?, minutes? | one active session; default 25 min |
-| `focus_status` | — | active task, elapsed/remaining, distractions |
-| `log_distraction` | note? | increments count; no speech unless asked |
-| `end_focus` | complete_task? | summary: minutes + distractions |
+| `start_focus` | label?, task_id?, planned_minutes? | one active session; default 25 min; an unknown task id is rejected |
+| `focus_status` | — | label, elapsed/remaining, distractions |
+| `log_distraction` | — | increments the count; no speech unless asked |
+| `end_focus` | note?, complete_task? | optionally completes the linked task; summary: minutes + distractions |
+
+Focus tools attach on their own: a focus utterance gets these four and none
+of the day tools, so the schema stays small (ADR-017's router seed).
 
 ### Context, not a tool
 
 `day_snapshot` is a store query used by:
-- the UI day panel;
+- the UI day panel (`day_snapshot` IPC command);
 - the `DayQuery` prompt context;
 - the focus strip.
 
-It is not exposed as a model tool by default; exposing it invites a needless
-tool round.
+It returns open/overdue tasks, today's events, the next 3 alarms, the active
+focus session, and the 5 most recent memories; `DaySnapshot::render()` is the
+prompt/panel text. It is not exposed as a model tool by default; exposing it
+invites a needless tool round.
 
 ## Confirmation protocol (destructive)
 

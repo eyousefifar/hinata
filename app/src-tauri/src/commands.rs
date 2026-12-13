@@ -1,8 +1,9 @@
-//! The IPC surface: nine thin commands (≤ 25 lines each) that adapt the
+//! The IPC surface: fourteen thin commands (≤ 25 lines each) that adapt the
 //! engines to Tauri. Business logic lives in the engines; the commands
 //! own only the IPC mechanics — raw bodies, blocking-pool hops, the
 //! reused TTS wav path — and map every failure through `AppError`.
 
+use crate::assistant::{AssistantStore, DaySnapshot, FocusSession};
 use crate::error::{app_err, AppError};
 use crate::logging::app_log;
 use crate::stt::{SttEngine, TranscribeResult};
@@ -20,6 +21,15 @@ pub(crate) struct AppState {
     pub(crate) chat: Arc<dyn ChatEngine>,
     /// Shared with whichever engine was built; chat_cancel flips it.
     pub(crate) cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// Day/focus store for the UI. `None` only when the DB failed to open.
+    pub(crate) assistant: Option<Arc<AssistantStore>>,
+}
+
+fn store(state: &AppState) -> Result<Arc<AssistantStore>, AppError> {
+    state
+        .assistant
+        .clone()
+        .ok_or_else(|| AppError::msg("assistant", "day store unavailable"))
 }
 
 /// The raw PCM body of a binary invoke (16 kHz mono i16 from the capture
@@ -316,4 +326,66 @@ fn selftest_body(
     report.push(format!("TOTAL {}ms", t0.elapsed().as_millis()));
     app_log(&format!("[selftest] TOTAL {}ms", t0.elapsed().as_millis()));
     Ok(report)
+}
+
+// ---- day + focus (UI surface) ----------------------------------------------
+
+/// Everything the day panel needs, in one read (ADR-017). The same query is
+/// injected into a `DayQuery` prompt by the agent.
+#[tauri::command]
+pub(crate) async fn day_snapshot(state: State<'_, AppState>) -> Result<DaySnapshot, AppError> {
+    let store = store(&state)?;
+    tauri::async_runtime::spawn_blocking(move || store.day_snapshot())
+        .await
+        .map_err(|e| AppError::msg("assistant", e.to_string()))?
+        .map_err(app_err("assistant"))
+}
+
+#[tauri::command]
+pub(crate) fn focus_start(
+    state: State<'_, AppState>,
+    label: Option<String>,
+    task_id: Option<i64>,
+    planned_minutes: Option<i64>,
+) -> Result<FocusSession, AppError> {
+    state
+        .assistant
+        .as_ref()
+        .ok_or_else(|| AppError::msg("assistant", "day store unavailable"))?
+        .start_focus(task_id, label.as_deref(), planned_minutes.unwrap_or(25))
+        .map_err(app_err("focus"))
+}
+
+#[tauri::command]
+pub(crate) fn focus_status(state: State<'_, AppState>) -> Result<Option<FocusSession>, AppError> {
+    state
+        .assistant
+        .as_ref()
+        .ok_or_else(|| AppError::msg("assistant", "day store unavailable"))?
+        .active_focus()
+        .map_err(|e| AppError::msg("focus", e.to_string()))
+}
+
+#[tauri::command]
+pub(crate) fn focus_distraction(state: State<'_, AppState>) -> Result<FocusSession, AppError> {
+    state
+        .assistant
+        .as_ref()
+        .ok_or_else(|| AppError::msg("assistant", "day store unavailable"))?
+        .log_distraction()
+        .map_err(app_err("focus"))
+}
+
+#[tauri::command]
+pub(crate) fn focus_end(
+    state: State<'_, AppState>,
+    note: Option<String>,
+    complete_task: Option<bool>,
+) -> Result<FocusSession, AppError> {
+    state
+        .assistant
+        .as_ref()
+        .ok_or_else(|| AppError::msg("assistant", "day store unavailable"))?
+        .end_focus(note.as_deref(), complete_task.unwrap_or(false))
+        .map_err(app_err("focus"))
 }
