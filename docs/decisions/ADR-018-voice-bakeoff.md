@@ -1,6 +1,11 @@
 # ADR-018 — Voice bake-off protocol: measure, then choose
 
-Date: 2026-12-13. Status: accepted (method). Results pending.
+Date: 2026-12-13. Status: **superseded by the user decision** (Kokoro English +
+Cilla Lite Persian; tinyasr ASR; Parakeet removed). Kept as the reusable
+measurement protocol for future engine changes.
+
+> Decision update: the stack is chosen. Do not re-open the bake-off unless a
+> measured regression appears or a new engine is proposed.
 
 ## Context
 

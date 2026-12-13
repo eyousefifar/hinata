@@ -8,7 +8,7 @@ Working in this repo? Read these, in order, before touching anything:
 3. `TODO.md` — the stage ladder. Work top-down; every task has acceptance
    criteria; do not mark done without meeting them.
 4. `docs/decisions/ADR-013-day-assistant-pivot.md`,
-   `ADR-014-asr-tinyasr-en-fa.md`, `ADR-015-tts-kokoro-piper.md`,
+   `ADR-014-asr-tinyasr-en-fa.md`, `ADR-015-tts-kokoro-cilla.md`,
    `ADR-016-active-assistant.md`, `ADR-017-focus-and-tools.md`,
    `ADR-018-voice-bakeoff.md`.
 5. `docs/architecture.md`, `docs/agent.md`, `docs/voice.md`,

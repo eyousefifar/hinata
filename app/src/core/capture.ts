@@ -34,7 +34,7 @@ export class CaptureController {
         `no microphone API in this webview (secureContext=${(window as any).isSecureContext}, mediaDevices=${typeof navigator.mediaDevices})`,
       );
     }
-    // NS/AGC distort speech before the ASR sees it (parakeet was trained on
+    // NS/AGC distort speech before the ASR sees it (the ASR was trained on
     // raw mics) — keep echo cancellation only.
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: false },

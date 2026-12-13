@@ -1,0 +1,18 @@
+[package]
+name = "tinyasr-sidecar"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "70ba462fabf7683f1da0252f8223a94396aca4f6", features = ["c-api"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+flate2 = "1"
+hound = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

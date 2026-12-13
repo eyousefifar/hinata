@@ -154,8 +154,8 @@ src-tauri/src/
     prompt.rs   every model-facing word
     tools/      day.rs focus.rs memory.rs
     confirm.rs  PendingAction
-  stt/          trait, tinyasr, parakeet (optional), router
-  tts/          trait, kokoro_mlx, kokoros, piper, say, router
+  stt/          trait + tinyasr sidecar
+  tts/          trait, kokoro_mlx, kokoros, cilla, say, router
   chat/         client, sse, splitter
   commands.rs   IPC surface
   config.rs     endpoints, model paths, language/voice defaults

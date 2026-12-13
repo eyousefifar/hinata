@@ -9,11 +9,10 @@ interrupt me with unsolicited suggestions.
 
 - **Platforms:** macOS (M4) and Linux.
 - **Day data:** tasks, events, memories, alarms, focus sessions — local SQLite.
-- **ASR:** tinyasr `en-fa` (English + Persian, 60M int4, ~29 MB, GPL-3.0);
-  Nemotron Persian streaming is the challenger.
-- **TTS:** Kokoro for English (MLX on Mac / Kokoros CUDA on Linux) + Piper
-  `fa_IR` for Persian. **Bake-off:** tiny-ava (bilingual ONNX, CC BY 4.0) and
-  Cilla (Persian, CC BY-NC) may replace this split.
+- **ASR:** tinyasr `en-fa` (English + Persian, 60M int4, ~29 MB, GPL-3.0) in a
+  warm Rust sidecar.
+- **TTS:** Kokoro for English (MLX on Mac / Kokoros CUDA on Linux) + **Cilla
+  Lite** for Persian (100M, 24 kHz, CC BY-NC, warm Python sidecar).
 - **Brain:** Qwen3.8-9B distil on `sixpath` (llama.cpp) over a loopback
   tunnel, or a local llama.cpp.
 - **Out of scope:** iPhone PWA, server/protocol, coding agents, wake word,
@@ -26,13 +25,18 @@ Local-first, no cloud in the voice or data path.
 - Tauri 2 (Rust) + React 19 + TypeScript + MobX 7 + Vite
 - Rust: `app/src-tauri` — ASR/TTS/chat engines, rig agent, SQLite day/focus
   store, intent router
-- Sidecars: `app/sidecars/tts-mlx` (Kokoro MLX), Piper `fa_IR`, Kokoros on
-  Linux
-- e2e: `e2e/` (voice loop, ASR WER, agent eval)
+- Sidecars: `app/sidecars/tts-mlx` (Kokoro MLX), `app/sidecars/tts-cilla`
+  (Cilla Lite), `app/sidecars/stt-tinyasr` (ASR); Linux Kokoros via `koko
+  openai`.
+- e2e: `e2e/` (voice loop, ASR/agent benchmarks planned)
 
 ## Run
 
 ```bash
+# one-time speech setup
+bash app/sidecars/stt-tinyasr/setup.sh      # tinyasr models + binary
+bash app/sidecars/tts-cilla/setup.sh        # Cilla Lite venv + gated model
+
 cd app
 bun install
 bun tauri dev          # dev
@@ -41,6 +45,9 @@ bun tauri build        # release .app / Linux bundle
 
 The app needs an OpenAI-compatible model endpoint for chat. Default:
 `127.0.0.1:18091` (SSH tunnel to sixpath `:8091`). Day data opens without it.
+Linux English TTS uses the Kokoros binary at
+`~/Apps/hinata-voice/Kokoros/target/release/koko` by default;
+`HINATA_KOKO_ENV/BIN/CWD` override it.
 
 ## Read in this order
 
@@ -51,12 +58,11 @@ The app needs an OpenAI-compatible model endpoint for chat. Default:
 5. [docs/agent.md](docs/agent.md) — intent routing, tools, focus sessions.
 6. [docs/voice.md](docs/voice.md) — ASR/TTS matrix, English + Persian.
 7. [docs/testing.md](docs/testing.md) — test strategy.
-8. [docs/decisions/](docs/decisions/) — active ADRs (013–017 are the design
-   pass).
+8. [docs/decisions/](docs/decisions/) — active ADRs (013–018 cover the design
+   and engine choices).
 
 ## Status
 
-The Mac voice loop and day store work (English Parakeet + Kokoro MLX). The
-design pass replaces ASR with tinyasr `en-fa`, adds Piper Persian TTS, focus
-sessions, a day/focus UI, and a global hotkey. The current code still runs the
-old engines until TODO Stage 2/3. See [STATE.md](STATE.md).
+The voice stack now runs **tinyasr `en-fa` + Kokoro English + Cilla Lite
+Persian**, with the day store. The remaining work is the focus/day UI, global
+hotkey, and end-to-end verification. See [STATE.md](STATE.md).

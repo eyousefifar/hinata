@@ -38,8 +38,8 @@ what is on my plate and helps me get through it.
    speech. User-invoked commands and user-set alarms/focus timers only.
 2. **Local-first data.** Tasks, events, memories, alarms, and focus sessions
    live in SQLite on the machine. No cloud sync.
-3. **Languages: English + Persian.** Both ASR and TTS must work in both.
-   The current English-only Parakeet path is a known gap.
+3. **Languages: English + Persian.** tinyasr `en-fa` for input; Kokoro
+   English + Cilla Lite Persian for output. Treat both as measured features.
 4. **Latency:** ≤ 2.5 s median from end-of-speech to first spoken word.
 5. **8 GB VRAM on sixpath.** LLM weights at Q4 ≤ 6 GB. On a local Linux GPU,
    the same cap applies.

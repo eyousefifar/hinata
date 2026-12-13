@@ -8,14 +8,14 @@ listen in the background.
 flowchart TB
     subgraph APP["Hinata.app — Mac / Linux"]
         HK["Global hotkey / PTT"] --> MIC["Mic capture<br/>16 kHz mono"]
-        MIC --> ASR["ASR router<br/>tinyasr en-fa<br/>(Parakeet optional)"]
+        MIC --> ASR["ASR sidecar<br/>tinyasr en-fa"]
         ASR --> INTENT["Intent router<br/>DayQuery · DayWrite<br/>Focus · Chat · Destructive"]
         INTENT --> CTX["Day snapshot<br/>(pre-fetched for queries)"]
         INTENT --> AGENT["rig agent<br/>tool subsets"]
         AGENT --> DB[("SQLite<br/>tasks · events · memories<br/>alarms · focus")]
         AGENT --> TTSR["TTS router<br/>script/language"]
         TTSR --> EN["Kokoro<br/>MLX / Kokoros CUDA"]
-        TTSR --> FA["Piper fa_IR"]
+        TTSR --> FA["Cilla Lite<br/>(Persian)"]
         EN --> SPK["Speaker"]
         FA --> SPK
         DB --> UI["Day panel · focus strip<br/>HUD"]
@@ -37,9 +37,9 @@ flowchart TB
 
 | Layer | macOS (M4) | Linux (x86_64) |
 |---|---|---|
-| ASR | tinyasr en-fa, CPU (Parakeet Metal optional) | tinyasr en-fa, CPU (Parakeet CUDA optional) |
-| TTS English | Kokoro-82M MLX (`tts-mlx` sidecar) | Kokoros/Crane Rust CUDA; Piper English CPU fallback |
-| TTS Persian | Piper `fa_IR` (CPU) | Piper `fa_IR` (CPU) |
+| ASR | tinyasr en-fa, CPU (warm sidecar) | tinyasr en-fa, CPU (warm sidecar) |
+| TTS English | Kokoro-82M MLX (`tts-mlx` sidecar) | Kokoros Rust CUDA via HTTP (`:18093`) |
+| TTS Persian | Cilla Lite (`tts-cilla` sidecar) | Cilla Lite (`tts-cilla` sidecar) |
 | LLM | sixpath llama.cpp via tunnel (or local) | local llama.cpp or sixpath |
 | UI | Tauri 2 + React | Tauri 2 + React |
 | Hotkey | Cmd+Shift+Space | Ctrl+Alt+Space (X11; Wayland portal caveat) |
@@ -47,25 +47,22 @@ flowchart TB
 
 The audio engine is deliberately **not** a single cross-platform runtime:
 Kokoro MLX is the fastest Mac option, Kokoros CUDA is the fastest Linux option,
-and Piper is the only small, fast Persian option. They sit behind one
-`TtsEngine` trait; the rest of the app does not know which one is running.
+and Cilla Lite is the Persian engine. They sit behind one `TtsEngine` trait;
+the rest of the app does not know which one is running.
 
-> **Bake-off note:** `tiny-ava v2` (8.2M, 34 MB ONNX, bilingual EN+FA, CC BY
-> 4.0, 34× realtime CPU) may replace the whole Kokoro + Piper split with one
-> ONNX engine in Rust or the WebView. `cilla-mini`/`cilla-lite` are the
-> Persian-only quality challengers. ADR-018 decides; do not hard-code the
-> platform matrix until the results are in.
+> **Stack decision:** Kokoro English + Cilla Lite Persian; tinyasr ASR.
+> Parakeet/Piper/tiny-ava are not in the runtime. ADR-014/015.
 
 ## Components
 
 | Component | Where | Responsibility |
 |---|---|---|
 | Capture | `app/src/core/capture.ts` | 16 kHz mono int16; AudioWorklet; NS/AGC off |
-| ASR | `src-tauri/src/stt/` | streaming engine trait; tinyasr primary; Parakeet optional |
+| ASR | `src-tauri/src/stt.rs` | warm tinyasr sidecar; English + Persian |
 | Intent | `src-tauri/src/agent/intent.rs` | deterministic route → toolset/context |
 | Agent | `src-tauri/src/agent/` | rig loop, prompt, tools, pending confirmation |
-| Day store | `src-tauri/src/store/` | tasks, events, memories, alarms, focus |
-| TTS | `src-tauri/src/tts/` | trait + Kokoro MLX, Kokoros, Piper, `say`, router |
+| Day store | `src-tauri/src/assistant.rs` | tasks, events, memories, alarms, focus |
+| TTS | `src-tauri/src/tts.rs` | trait + Kokoro MLX/Kokoros, Cilla Lite, `say`, router |
 | Chat | `src-tauri/src/chat/` | streaming client + sentence splitter |
 | UI | `app/src/` | HUD, day panel, focus strip; stores/usecases/components |
 
@@ -89,13 +86,12 @@ The frontend layering law is [architecture/layers.md](architecture/layers.md).
 
 ## Voice pipeline
 
-- **ASR:** tinyasr `en-fa`, 60M int4, ~29 MB, streaming + Silero VAD. One
-  language locked by default; auto mode passes `en,fa` with `start_lang` from
-  the last turn. `beam` 4 only for full-context re-decodes; streaming text is
-  greedy.
-- **TTS:** sentence-level. Persian-script sentences → Piper `fa_IR`;
-  Latin-script → Kokoro (or Piper English on CPU-only Linux). Mixed sentences
-  use the dominant script.
+- **ASR:** tinyasr `en-fa`, 60M int4, ~29 MB, VAD + batch per request
+  (partials re-post the growing buffer). One language locked by default; auto
+  mode passes `en,fa`. `beam` 4 only for full-context re-decodes; streaming
+  text is greedy.
+- **TTS:** sentence-level. Persian-script sentences → Cilla Lite; Latin →
+  Kokoro. Mixed sentences use the dominant script.
 - **Barge-in:** session token moves; stop both TTS engines, cancel the LLM
   stream, drop the playback queue.
 - **No wake word.** No VAD-driven always-on capture. VAD is only used inside a
@@ -126,7 +122,7 @@ Rust; dates are computed/validated in Rust, not trusted from the model.
 | LLM first token | 50–500 ms | distil on the 3080, warm |
 | Tool round (writes only) | +100–300 ms | one extra model pass |
 | First sentence | +500 ms | ~20 tok/s is enough |
-| TTS first audio | 80–200 ms Piper / 200–600 ms Kokoro | sentence-streamed |
+| TTS first audio | 200–900 ms Kokoro / Cilla | sentence-streamed |
 
 Day queries skip the tool round, so the median should stay under ~2 s.
 
@@ -153,7 +149,7 @@ Day queries skip the tool round, so the median should stay under ~2 s.
 ## Design references
 
 - ASR: [ADR-014](decisions/ADR-014-asr-tinyasr-en-fa.md)
-- TTS: [ADR-015](decisions/ADR-015-tts-kokoro-piper.md)
+- TTS: [ADR-015](decisions/ADR-015-tts-kokoro-cilla.md)
 - Interaction: [ADR-016](decisions/ADR-016-active-assistant.md)
 - Focus/tools: [ADR-017](decisions/ADR-017-focus-and-tools.md)
 - Day store: [ADR-001](decisions/ADR-001-memory-sqlite.md)

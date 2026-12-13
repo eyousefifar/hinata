@@ -31,6 +31,26 @@ export function pumpSynthesis(sessionId: number): void {
   })();
 }
 
+/** Plays one audio element, but never hangs the turn: autoplay rejection,
+ *  decode failure, or a missing `ended` event all resolve. */
+function playToEnd(audio: HTMLAudioElement): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    let timer: number | undefined;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (timer !== undefined) clearTimeout(timer);
+      resolve();
+    };
+    const seconds = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 8;
+    timer = setTimeout(finish, Math.min(60_000, seconds * 1000 + 1500));
+    audio.onended = finish;
+    audio.onerror = finish;
+    audio.play().then(() => {}).catch(finish);
+  });
+}
+
 /** Plays ready audio in order; resolves when the queue drains or barges. */
 export async function playLoop(sessionId: number): Promise<void> {
   if (ttsStore.playing) return;
@@ -45,11 +65,7 @@ export async function playLoop(sessionId: number): Promise<void> {
     }
     ttsStore.beginPlaying(audio);
     sessionStore.setTiming("firstAudioMs", Date.now() - sessionStore.tEndSpeech);
-    audio.play().catch(() => {});
-    await new Promise<void>((res) => {
-      audio.onended = () => res();
-      audio.onerror = () => res();
-    });
+    await playToEnd(audio);
     ttsStore.finishPlaying(audio);
   }
   ttsStore.setPlaying(false);

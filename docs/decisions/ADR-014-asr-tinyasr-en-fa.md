@@ -1,7 +1,11 @@
-# ADR-014 — ASR: tinyasr `en-fa` primary, Parakeet optional English mode
+# ADR-014 — ASR: tinyasr `en-fa` (Parakeet removed)
 
-Date: 2026-12-13. Status: **provisional** (design); winner decided by the
-ADR-018 bake-off. Supersedes ADR-004.
+Date: 2026-12-13. Status: **accepted** (user decision). Supersedes ADR-004.
+
+> Update 2026-12-13: user decision — **tinyasr is the ASR engine; Parakeet is
+> removed.** The bake-off remains useful for later accuracy work, but it is no
+> longer a blocker. Measured on sixpath CPU after model load: English 50 ms,
+> Persian 42 ms for short clips.
 
 ## Context
 
@@ -31,21 +35,17 @@ See ADR-018.
 
 ## Decision
 
-1. **Primary ASR = tinyasr `en-fa`**, behind the `SttEngine` trait, running
-   natively on CPU (Mac and Linux). One warm session; streaming push;
-   partial/commit events; Silero VAD.
-2. **Locked language by default.** The UI selects English or Persian; pass one
-   language and set `start_lang`. **Auto** mode passes `en,fa` with the last
-   language as `start_lang` and shows the detected language. This avoids the
-   2× multi-language cost and the “starts in the wrong language” bug.
-3. **Parakeet stays as an optional English-only backend** (`HINATA_STT=parakeet`)
-   until the benchmark gate passes. Do not ship two default engines.
-4. **Benchmark gate:** 20 English + 20 Persian real-mic utterances; record WER
-   and p50/p95 latency. If tinyasr English WER is unacceptable for commands,
-   keep Parakeet for English and route Persian to tinyasr. If Persian WER is
-   above ~18%, try Whisper/another engine before shipping.
-5. **Language is part of the engine contract**; `stt_final` takes a language
-   (or auto), not a hidden global.
+1. **ASR = tinyasr `en-fa`**, behind the `SttEngine` trait, running natively
+   on CPU (Mac and Linux) through a warm sidecar. Model + Silero VAD loaded
+   once; JSON-line requests.
+2. **Language via `HINATA_STT_LANG`** (`en`, `fa`, `auto`); default `auto`
+   passes `en,fa` and lets tinyasr pick. Lock one language for speed/accuracy.
+3. **Parakeet is removed** from the code, config, docs, and e2e. No optional
+   second ASR engine ships.
+4. **Quality gate remains a future task:** 20 English + 20 Persian real-mic
+   utterances; record WER and p50/p95 latency. If the numbers regress, revisit
+   with a new ADR (Whisper/Nemotron are not wired).
+5. **Language is part of the engine contract**; callers can lock or auto.
 6. Models are downloaded/cached with pinned SHA-256; no models in git.
 
 ## Why
@@ -61,9 +61,8 @@ See ADR-018.
 
 - GPL-3.0-or-later applies to the library and models. Shipping a binary
   requires source/notice compliance. Personal use is unaffected.
-- English accuracy is unknown until measured. The optional Parakeet path is
-  the fallback, not a second default.
-- Multi-language auto mode costs ~2× per full-context pass; locked language
-  is the default.
-- The batch `parakeet-server` and its 1.1B model can be deleted if the gate
-  passes; until then they remain behind the trait.
+- English accuracy is acceptable for commands in the smoke test; the full
+  mic-set WER is still a future measurement.
+- Auto mode costs ~2× per full-context pass; lock one language when possible.
+- Parakeet code/config/e2e are deleted; `e2e/run.mjs` now drives the tinyasr
+  sidecar.

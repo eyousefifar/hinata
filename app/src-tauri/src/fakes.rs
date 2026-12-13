@@ -14,6 +14,9 @@ impl SttEngine for FakeStt {
     fn transcribe(&self, _wav_path: &str) -> anyhow::Result<TranscribeResult> {
         Ok(TranscribeResult { text: self.text.clone(), elapsed_ms: 1 })
     }
+    fn warm(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 pub(crate) struct FakeTts {

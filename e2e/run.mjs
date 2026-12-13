@@ -1,7 +1,7 @@
 // Stage 1 e2e: end-of-speech → first spoken word, over the real engines.
-//   WAV (say-synthesized question) → parakeet-cli → chat stream (sixpath)
+//   WAV (say-synthesized question) → tinyasr sidecar → chat stream (sixpath)
 //   → first sentence → TTS synth done == first audio possible.
-// Usage: bun e2e/run.mjs [runs=20] [--tts kokoro|say] [--url http://127.0.0.1:18091/v1]
+// Usage: bun e2e/run.mjs [runs=20] [--kokoro] [--url http://127.0.0.1:18091/v1]
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -16,8 +16,9 @@ const urlIdx = args.indexOf("--url");
 const BASE = urlIdx >= 0 ? args[urlIdx + 1] : "http://127.0.0.1:18091/v1";
 const MODEL = "qwen3.8-9b-distill-q4km";
 const ROOT = new URL("..", import.meta.url).pathname;
-const PARAKEET = `${ROOT}parakeet.cpp/build/examples/cli/parakeet-cli`;
-const PARAKEET_MODEL = `${ROOT}models/tdt-1.1b-q8_0.gguf`;
+const TINYASR = `${ROOT}app/sidecars/stt-tinyasr/target/release/tinyasr-sidecar`;
+const TINYASR_MODEL = `${ROOT}models/en-fa.tzf.gz`;
+const TINYASR_VAD = `${ROOT}models/silero_vad.onnx.gz`;
 const WORK = mkdtempSync(join(tmpdir(), "hinata-e2e-"));
 
 const QUESTIONS = [
@@ -33,8 +34,18 @@ const QUESTIONS = [
 const sayWav = async (text, out) =>
   pexec("say", ["-o", out, "--data-format=LEI16@16000", text]);
 const transcribe = async (wav) => {
-  const { stdout } = await pexec(PARAKEET, ["transcribe", "--model", PARAKEET_MODEL, "--input", wav]);
-  return stdout.trim();
+  const proc = Bun.spawn(
+    [TINYASR, "--model", TINYASR_MODEL, "--vad", TINYASR_VAD, "--langs", "en", "--beam", "4"],
+    { stdin: "pipe", stdout: "pipe", stderr: "ignore" },
+  );
+  proc.stdin.write(JSON.stringify({ id: 1, wav, langs: "en", beam: 4 }) + "\n");
+  proc.stdin.end();
+  const out = await new Response(proc.stdout).text();
+  proc.kill();
+  const line = out.trim().split("\n").filter(Boolean).pop();
+  const msg = JSON.parse(line);
+  if (!msg.ok) throw new Error(msg.error || "tinyasr failed");
+  return msg.text.trim();
 };
 async function chatFirstSentence(text) {
   const t0 = performance.now();

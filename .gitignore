@@ -5,10 +5,10 @@ app/dist/
 
 # Models + vendored trees (downloaded on setup — architecture.md rule 5)
 models/
-parakeet.cpp/
 
-# Python sidecar environments (the .py scripts ARE tracked)
+# Python sidecar environments + model files (the scripts ARE tracked)
 app/sidecars/*/.venv/
+app/sidecars/tts-cilla/model/
 
 # Voice fixtures: keep transcripts/manifests, not large/recorded audio
 e2e/fixtures/voice/**/*.wav

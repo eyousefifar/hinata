@@ -23,8 +23,8 @@ pub(crate) use logging::app_log;
 use agent::RigAgentEngine;
 use chat::{ChatEngine, LlamaChatEngine};
 use commands::AppState;
-use stt::{ParakeetEngine, ServerStt, ServerSttHandle, SttEngine};
-use tts::{KokoroEngine, SayEngine, TtsEngine};
+use stt::{SttEngine, TinyAsrEngine};
+use tts::{CillaEngine, KokoroEngine, KokoroHttpEngine, SayEngine, TtsEngine, TtsRouter};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -49,47 +49,68 @@ fn plain_chat_engine(base_url: String, cancel: Arc<AtomicBool>) -> LlamaChatEngi
     }
 }
 
-/// Warm server STT unless `HINATA_STT=cli` asks for the spawn-per-utterance
-/// CLI engine. Returns the concrete server alongside the trait object so
-/// the warm chain can reach `warm()`.
-fn select_stt() -> (Arc<dyn SttEngine>, Option<Arc<ServerStt>>) {
-    match std::env::var("HINATA_STT").as_deref() {
-        Ok("cli") => (
-            Arc::new(ParakeetEngine {
-                cli_path: config::stt_cli_path(),
-                model_path: config::stt_model_path(),
-            }),
-            None,
-        ),
+/// Warm tinyasr sidecar. Returns the concrete engine alongside the trait
+/// object so the warm chain can reach `warm()`.
+fn select_stt() -> (Arc<dyn SttEngine>, Option<Arc<TinyAsrEngine>>) {
+    let engine = Arc::new(TinyAsrEngine::new(
+        config::stt_sidecar_path(),
+        config::stt_model_path(),
+        config::stt_vad_path(),
+        config::stt_langs(),
+        config::stt_beam(),
+    ));
+    (engine.clone(), Some(engine))
+}
+
+/// English TTS: Kokoro MLX on macOS, Kokoros HTTP on Linux; `say` fallback.
+fn select_en_tts() -> Arc<dyn TtsEngine> {
+    let mode = std::env::var("HINATA_TTS_EN").unwrap_or_default();
+    match mode.as_str() {
+        "say" => {
+            let voice = std::env::var("HINATA_TTS_VOICE")
+                .ok()
+                .or_else(SayEngine::detect_best_voice);
+            app_log(&format!("[tts] en=say voice={voice:?}"));
+            Arc::new(SayEngine { voice })
+        }
+        "kokoro-http" => {
+            app_log("[tts] en=kokoro-http");
+            Arc::new(KokoroHttpEngine::new(config::kokoro_http_port()))
+        }
+        "kokoro-mlx" => {
+            let script = config::tts_script_path();
+            app_log(&format!("[tts] en=kokoro-mlx script={script}"));
+            Arc::new(KokoroEngine::new(script, &config::tts_voice()))
+        }
+        _ if cfg!(target_os = "macos") => {
+            let script = config::tts_script_path();
+            app_log(&format!("[tts] en=kokoro-mlx script={script}"));
+            Arc::new(KokoroEngine::new(script, &config::tts_voice()))
+        }
         _ => {
-            let server = Arc::new(ServerStt::new(
-                config::stt_port(),
-                config::stt_server_path(),
-                config::stt_model_path(),
-            ));
-            (Arc::new(ServerSttHandle(server.clone())), Some(server))
+            app_log("[tts] en=kokoro-http");
+            Arc::new(KokoroHttpEngine::new(config::kokoro_http_port()))
         }
     }
 }
 
-/// MLX Kokoro (M4 GPU, bf16, af_heart) is the default because it is both
-/// the most natural and fast enough (0.44 s / 5.5 s sentence, measured).
-/// `say` remains the bootstrap fallback (voice.md).
+/// Persian TTS: Cilla Lite (warm Python sidecar).
+fn select_fa_tts() -> Arc<dyn TtsEngine> {
+    let script = config::cilla_script_path();
+    app_log(&format!("[tts] fa=cilla script={script}"));
+    Arc::new(CillaEngine::new(script, &config::cilla_voice()))
+}
+
+/// Kokoro English + Cilla Persian behind one script router.
 fn select_tts() -> Arc<dyn TtsEngine> {
-    match std::env::var("HINATA_TTS").as_deref() {
-        Ok("say") => {
-            let voice = std::env::var("HINATA_TTS_VOICE")
-                .ok()
-                .or_else(SayEngine::detect_best_voice);
-            app_log(&format!("[tts] engine=say voice={voice:?}"));
-            Arc::new(SayEngine { voice })
-        }
-        _ => {
-            let script = config::tts_script_path();
-            app_log(&format!("[tts] engine=kokoro script={script}"));
-            Arc::new(KokoroEngine::new(script, &config::tts_voice()))
-        }
+    if std::env::var("HINATA_TTS").as_deref() == Ok("say") {
+        let voice = std::env::var("HINATA_TTS_VOICE")
+            .ok()
+            .or_else(SayEngine::detect_best_voice);
+        app_log(&format!("[tts] global=say voice={voice:?}"));
+        return Arc::new(SayEngine { voice });
     }
+    Arc::new(TtsRouter::new(select_en_tts(), select_fa_tts()))
 }
 
 /// The rig agent unless `HINATA_AGENT=0` or rig init fails; the plain
@@ -133,25 +154,23 @@ fn select_chat(
 /// sidecars, and two Kokoro processes contending for Metal at launch can
 /// wedge the warm chain. Kill strays; our own are spawned after this.
 fn kill_stale_sidecars() {
-    for stray in ["speak_mlx.py", "parakeet-server"] {
+    for stray in ["speak_mlx.py", "speak_cilla.py", "tinyasr-sidecar"] {
         let _ = std::process::Command::new("pkill").args(["-f", stray]).output();
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
 }
 
-/// Startup warm, strictly serialized: TTS first (mlx graph compile is
-/// fragile under GPU contention), then the parakeet server model load.
-fn spawn_warm_chain(tts: Arc<dyn TtsEngine>, warm_stt: Option<Arc<ServerStt>>) {
+/// Startup warm, strictly serialized: TTS first (MLX graph compile is
+/// fragile under GPU contention), then the ASR model load.
+fn spawn_warm_chain(tts: Arc<dyn TtsEngine>, warm_stt: Option<Arc<TinyAsrEngine>>) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(500));
         {
-            let path = std::env::temp_dir().join("hinata-warmup.wav");
             let t0 = std::time::Instant::now();
-            match tts.speak("Hello, I am ready when you are.", &path.to_string_lossy()) {
+            match tts.warm() {
                 Ok(_) => app_log(&format!("[tts] warm ok in {}ms", t0.elapsed().as_millis())),
                 Err(e) => app_log(&format!("[tts] warm failed: {e}")),
             }
-            let _ = std::fs::remove_file(&path);
         }
         if let Some(stt_server) = warm_stt {
             match stt_server.warm() {

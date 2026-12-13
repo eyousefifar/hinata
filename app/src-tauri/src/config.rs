@@ -16,28 +16,38 @@ fn env_or(env_key: &str, default: &str) -> String {
     std::env::var(env_key).unwrap_or_else(|_| default.into())
 }
 
-/// STT: warm `parakeet-server` on this loopback port (model resident, HTTP
-/// round trip per turn, live partials possible).
-pub(crate) fn stt_port() -> u16 {
-    std::env::var("HINATA_STT_PORT")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(18092)
-}
-
-pub(crate) fn stt_cli_path() -> String {
-    env_or_envpath("HINATA_STT_CLI", "parakeet.cpp/build/examples/cli/parakeet-cli")
-}
-
-pub(crate) fn stt_server_path() -> String {
+/// STT: warm tinyasr sidecar (English + Persian).
+pub(crate) fn stt_sidecar_path() -> String {
     env_or_envpath(
-        "HINATA_STT_SERVER",
-        "parakeet.cpp/build/examples/server/parakeet-server",
+        "HINATA_STT_BIN",
+        "app/sidecars/stt-tinyasr/target/release/tinyasr-sidecar",
     )
 }
 
 pub(crate) fn stt_model_path() -> String {
-    env_or_envpath("HINATA_STT_MODEL", "models/tdt-1.1b-q8_0.gguf")
+    env_or_envpath("HINATA_STT_MODEL", "models/en-fa.tzf.gz")
+}
+
+pub(crate) fn stt_vad_path() -> String {
+    env_or_envpath("HINATA_STT_VAD", "models/silero_vad.onnx.gz")
+}
+
+/// "auto" -> both languages; "en"/"fa" locks one.
+pub(crate) fn stt_langs() -> String {
+    match std::env::var("HINATA_STT_LANG").as_deref() {
+        Ok("en") => "en".into(),
+        Ok("fa") => "fa".into(),
+        Ok("auto") | Ok("") | Err(_) => "en,fa".into(),
+        Ok(other) => other.into(),
+    }
+}
+
+pub(crate) fn stt_beam() -> usize {
+    std::env::var("HINATA_STT_BEAM")
+        .ok()
+        .and_then(|b| b.parse().ok())
+        .unwrap_or(4)
+        .max(1)
 }
 
 /// The llama.cpp server on sixpath, through the SSH tunnel.
@@ -55,6 +65,21 @@ pub(crate) fn tts_script_path() -> String {
 
 pub(crate) fn tts_voice() -> String {
     env_or("HINATA_TTS_VOICE", "af_heart")
+}
+
+pub(crate) fn cilla_script_path() -> String {
+    env_or_envpath("HINATA_CILLA_SCRIPT", "app/sidecars/tts-cilla/speak_cilla.py")
+}
+
+pub(crate) fn cilla_voice() -> String {
+    env_or("HINATA_CILLA_VOICE", "prompts/voice1.wav")
+}
+
+pub(crate) fn kokoro_http_port() -> u16 {
+    std::env::var("HINATA_KOKO_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(18093)
 }
 
 /// The backend selftest is opt-in so ordinary launches don't burn the GPU

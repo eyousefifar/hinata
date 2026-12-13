@@ -4,10 +4,10 @@ Date: 2026-12-13. Status: accepted (user decision).
 
 > Update 2026-12-13 (design pass): the target is now an **active** focus/day
 > assistant on Mac + Linux. See ADR-014 (tinyasr EN+FA), ADR-015
-> (Kokoro/Piper TTS), ADR-016 (no wake word / no proactive speech), ADR-017
-> (focus sessions + intent/tool surface), ADR-018 (voice bake-off). ADR-004,
-> ADR-010, and ADR-012 were deleted; their surviving rules are in
-> `docs/architecture.md`.
+> (Kokoro English + Cilla Lite Persian), ADR-016 (no wake word / no proactive
+> speech), ADR-017 (focus sessions + intent/tool surface), ADR-018 (voice
+> bake-off). ADR-004, ADR-010, and ADR-012 were deleted; their surviving rules
+> are in `docs/architecture.md`.
 
 ## Context
 
@@ -69,7 +69,8 @@ be as small as the working product.
 - Fewer moving parts: one app, one local DB, one model endpoint.
 - The day view and text input are now the obvious next work; the old stage
   ladder (server → protocol → PWA → hardening) is gone.
-- English voice works; Persian remains a known gap (Parakeet is English-only).
+- English and Persian voice paths work; the stack is tinyasr + Kokoro +
+  Cilla Lite (ADR-014/015).
 - Web-search questions will now get a plain "I can't search" answer instead of
   a tool call. Add search back only with a measured reason.
 - GPL note if tinyasr is later chosen for Persian: its models and library are

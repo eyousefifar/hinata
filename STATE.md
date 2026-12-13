@@ -3,97 +3,81 @@
 > Update this file at the end of every work session. Keep it short and factual.
 > Format: status per component, then "known broken", then "next".
 
-Last updated: 2026-12-13 (design pass: active focus assistant, tinyasr EN+FA,
-Kokoro-English/Piper-Persian TTS, cross-platform Mac+Linux; ADR-014…017)
+Last updated: 2026-12-13 (implementation pass: tinyasr ASR, Kokoro EN +
+Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
 
 ## Component status
 
 | Component | Status | Notes |
 |---|---|---|
-| Planning docs | **design complete** | `GOAL.md`, `STATE.md`, `TODO.md`, `docs/architecture.md`, `docs/agent.md`, `docs/voice.md`, `docs/testing.md`, `docs/architecture/layers.md`, active ADRs |
-| Mac app (`app/`) | **voice-first capsule; working** | Tauri 2 + React 19 + MobX 7 + Vite; 320×520 frameless; one text flow; CSS orb; PTT is click-to-toggle; App.tsx invoke-free; bun store tests 12/12 |
-| STT (current) | **Parakeet TDT 1.1B q8; English-only** | warm `parakeet-server`; e2e median 1099 ms; 0.6B fallback; partials re-post the growing buffer every 800 ms; NS/AGC off |
-| STT (target) | **tinyasr en-fa; not implemented** | 60M int4, ~29 MB, streaming + VAD + EN/FA; GPL-3.0; locked-language default, auto mode optional; benchmark gate in TODO |
-| TTS (current) | **Kokoro-82M MLX; working** | `sidecars/tts-mlx/`; warm 287–628 ms/sentence; e2e median 900 ms; `say` fallback; English only |
-| TTS (target) | **bake-off: tiny-ava / Cilla / Piper** | Kokoro has **no Persian**; test tiny-ava (bilingual, CC BY 4.0) first, then Cilla (Persian, CC BY-NC); Piper is the permissive fallback; Linux English Kokoros/CUDA |
+| Planning docs | **current** | `GOAL.md`, `STATE.md`, `TODO.md`, `docs/architecture.md`, `docs/agent.md`, `docs/voice.md`, `docs/testing.md`, `docs/architecture/layers.md`, active ADRs |
+| Mac app (`app/`) | **voice-first capsule** | Tauri 2 + React 19 + MobX 7 + Vite; 320×520 frameless; one text flow; CSS orb; PTT is click-to-toggle; App.tsx invoke-free; bun store tests 12/12 |
+| ASR (current) | **tinyasr `en-fa` sidecar; working** | `app/sidecars/stt-tinyasr`; warm Rust binary, model+VAD loaded once, JSON lines; partials/final use it; Parakeet code/config removed |
+| ASR language | **`HINATA_STT_LANG`** | `en`, `fa`, or `auto` (default `en,fa`); `HINATA_STT_BEAM` default 4 |
+| TTS English | **Kokoro MLX / Kokoros HTTP** | macOS: MLX sidecar; Linux: persistent `koko openai` on `:18093` via `KokoroHttpEngine`; `say` fallback |
+| TTS Persian | **Cilla Lite sidecar; working** | `app/sidecars/tts-cilla`; 100M, 24 kHz, voice prompt, CC BY-NC; gated model installed locally; warm JSON-line Python server |
+| TTS router | **script-based** | Persian script → Cilla; Latin → Kokoro; both warmed at launch |
 | Day store | **working, local SQLite** | tasks, events, memories, alarms; 9 rig tools; 20 s alarm scheduler; DB at `~/Library/Application Support/com.hinata.mac/hinata.db` |
 | Focus sessions | **not implemented** | Design: one active session, task link, planned minutes, distraction count, end summary |
-| Agent (current) | **rig + day tools + current_time** | forced tool choice on routed turns (ADR-011); keyword intent router; `HINATA_AGENT=0` fallback |
-| Agent (target) | **intent → prefetch/context/toolset** | day queries pre-fetch a snapshot; writes force a tool; destructive actions use a Rust-owned pending confirmation; see `docs/agent.md` |
-| Day view / focus strip | **not built** | Day data is reachable only through voice; no dashboard or timer UI |
-| Global hotkey | **not built** | Target: Tauri global shortcut; Wayland caveat; in-app PTT fallback |
-| Web search | **removed** | SearXNG / `web_search` / `fetch_page` deleted in the lean pass |
+| Agent | **rig + day tools + current_time** | forced tool choice on routed turns (ADR-011); keyword intent router; `HINATA_AGENT=0` fallback; focus/tool target in ADR-017 |
+| Day view / focus strip | **not built** | Day data is reachable only through voice |
+| Global hotkey | **not built** | Target: Tauri global shortcut; Wayland caveat |
+| Web search | **removed** | SearXNG / `web_search` / `fetch_page` deleted |
 | LLM server (sixpath) | **running** | pinned CUDA llama.cpp, Empero Qwen3.8-9B distil, loopback `:8091`; app uses `:18091`; ADR-006 |
-| Tests | **Rust 27 + bun 12 + voice e2e** | `cargo test`; `bun test`; `bun e2e/run.mjs 20 [--kokoro]`; `bun e2e/stt-bench.mjs` (Parakeet) |
-| Packaging | **release `.app` builds** | 5.25 MB release binary; dmg step fails under automation |
+| Tests | **Rust 29 + bun 12; real smoke passed** | `cargo test`; `bun test`; real `TtsRouter` (Kokoro English + Cilla Persian) passed; real tinyasr English/Persian passed |
+| Packaging | **release `.app` builds** | 5.25 MB release binary; Cilla/Kokoros sidecars need bundling notes |
 
-## Design decisions (2026-12-13)
+## Accepted stack (2026-12-13)
 
-- **ADR-013** — lean day/data scope; no server/PWA/protocol/coding agent.
-- **ADR-014** — ASR: `tinyasr en-fa` primary; Parakeet optional English
-  accuracy mode until the benchmark gate; tinyasr is GPL-3.0 and is **not**
-  Telegram.
-- **ADR-015** — provisional TTS split: Kokoro for English (MLX on Mac,
-  Kokoros/Crane CUDA on Linux); Piper `fa_IR` for Persian. tiny-ava/Cilla may
-  replace this after ADR-018.
+- **ADR-014** — ASR: **tinyasr `en-fa`**; **Parakeet removed**; GPL-3.0;
+  not Telegram.
+- **ADR-015** — TTS: **Kokoro English** (MLX Mac / Kokoros Linux) +
+  **Cilla Lite Persian** (CC BY-NC, warm Python sidecar). Piper/tiny-ava are
+  not the current stack.
 - **ADR-016** — active assistant: global hotkey/PTT, no wake word, no
   proactive speech; user-set alarms/timers only.
 - **ADR-017** — focus sessions + intent/tool surface; day queries use a
   pre-fetched snapshot, writes use forced tools, destructive actions confirm.
-- **ADR-018** — voice bake-off protocol: same clips/machine for ASR and TTS;
-  tiny-ava, Cilla, Chatterbox, Nemotron added as candidates; winners decided
-  by measurement, not published numbers.
+- **ADR-018** — bake-off protocol kept for future engine changes (superseded
+  for this stack).
 
-## Voice bake-off (planned, ADR-018)
+## Measured / verified (2026-12-13)
 
-No winner yet. Same clips/machine for every candidate; results go in
-`e2e/results/voice-bakeoff.md`.
-
-| Track | Candidates | Preliminary read |
-|---|---|---|
-| ASR | tinyasr en-fa, Parakeet 1.1B, nemotron-asr-streaming-farsi, Whisper large-v3-turbo | tinyasr is the smallest bilingual and has the best published FA numbers; Nemotron is the conversational-Persian challenger |
-| TTS | **tiny-ava v2**, Kokoro, Piper fa, cilla-mini, cilla-lite, cilla, chatterbox-farsi, MMS | test tiny-ava first: if it passes, one bilingual ONNX engine replaces the Kokoro+Piper split; otherwise Kokoro EN + best FA (Cilla Lite > Cilla Mini > tiny-ava > Piper) |
-
-License flags: tinyasr **GPL-3.0**; tiny-ava **CC BY 4.0**; Cilla/Chatterbox
-**non-commercial**; Nemotron **OpenMDW 1.1**; Kokoro **Apache-2.0**; Piper
-MIT + per-voice.
-
-## Measured baselines (do not re-derive)
-
-- **Parakeet 1.1B q8 (current English):** e2e median **1099 ms**, 20/20;
-  STT step 327–430 ms; 0.0% WER on `say` clips; 0.6B 7.0%; `--beam-size`
-  broken (277% WER). Real-mic WER is still a human check.
-- **Kokoro MLX (English):** **287–628 ms/sentence**; e2e median **900 ms**;
-  20/20. Kokoro ONNX CPU was 2872 ms — retired/deleted.
-- **Kokoro languages:** 9 languages, **no Persian** (VOICES.md). Persian
-  needs Piper/other.
-- **tinyasr en-fa (README):** 60M int4, 28.7 MiB gzip; Persian WER
-  **5.87% FLEURS / 14.29% CV** (beam 4), 7.23 / 15.98 greedy. English WER on
-  this model is not published — benchmark before switching.
-- **Chat LLM (sixpath):** first token **0.03–0.05 s** warm, **86–90 tok/s**;
-  chat + embedding ≈ **5,967 MiB** of 8,192. Model `qwen3.8-9b-distill-q4km`.
+- **tinyasr sidecar:** loads `en-fa` (langs `en`, `fa`); cold request
+  (process + model load + transcribe) **380 ms** English / **374 ms** Persian;
+  warm short-clip transcription **50 ms / 42 ms**. Model ~28.7 MiB gzip;
+  GPL-3.0.
+- **TTS router real smoke:** Kokoro English + Cilla Persian both produced
+  non-trivial WAVs through the app's `TtsRouter`; Cilla loaded the gated model
+  and returned a 3.8 s Persian WAV. Cilla 100M, 24 kHz, CC BY-NC.
+- **Kokoros:** `koko openai` served a short English WAV over HTTP on `:18093`.
+- **Kokoro MLX (English, earlier):** 287–628 ms/sentence; e2e median 900 ms.
+- **Chat LLM (sixpath):** first token 0.03–0.05 s warm, 86–90 tok/s;
+  chat + embedding ≈ 5,967 MiB of 8,192. Model `qwen3.8-9b-distill-q4km`.
 - **App release binary:** 5.25 MB.
 
 ## Known broken / pending
 
-1. **Persian is not implemented.** Current Parakeet is English-only. Do not
-   claim EN+FA until tinyasr (or another Persian engine) is wired and
-   measured.
-2. **No focus sessions, day view, or global hotkey.** The current UI is the
-   voice capsule only.
-3. **Real-mic STT quality is a human check** — synthetic clips are not enough.
-4. **Barge-in ≤ 200 ms is manual.**
-5. **`playLoop` can hang** if `audio.play()` rejects: no timeout, swallowed
-   rejection (`app/src/usecases/tts.ts`).
-6. **TCC/permission** — dev binary mic attribution; run the bundled app.
-7. **sixpath dependency** — chat needs the `:18091` tunnel; day data opens
-   without it.
+1. **App end-to-end not rerun after the stack swap.** `cargo test` is green
+   (29 pass), but the real app has not yet warmed Kokoro + Cilla + tinyasr and
+   spoken a turn.
+2. **Cilla is not bundled.** `model/` and `.venv/` are git-ignored; setup uses
+   `~/hf_access_token`. A missing model/venv gives a clean error but breaks
+   Persian TTS.
+3. **Kokoros env is machine-specific.** `HINATA_KOKO_ENV/BIN/CWD` default to
+   `~/Apps/hinata-voice/...`; bundle/launch notes are pending.
+4. **ASR is batch-per-request**, not native streaming partials: partials
+   re-post the growing buffer every 800 ms. Works, but not the final latency
+   shape.
+5. **No real-mic WER** for English/Persian yet; the smoke clips are TTS-made.
+6. **Parakeet is gone**, but historical mentions remain in ADR-013/014 and
+   the bake-off template. Active config/code/e2e no longer use it.
+7. **`playLoop` can hang** if `audio.play()` rejects; no timeout.
+8. **No focus sessions, day view, or global hotkey.**
 
 ## Next
 
-Run the voice bake-off (TODO Stage 2): build tinyasr's C API, record 20 English
-+ 20 Persian mic utterances, and test tinyasr / Parakeet / Nemotron / Whisper
-on the same clips. In parallel, test tiny-ava first on the TTS side, then
-Kokoro / Piper / Cilla / Chatterbox. Record winners in
-`e2e/results/voice-bakeoff.md` and STATE/ADR-014/015. Only then rewrite the
-runtime.
+1. Run the real app: warm both TTS engines + tinyasr, speak one English and
+   one Persian turn, check barge-in and logs.
+2. Then optimize: one warm contract, timeout kills, `playLoop` timeout.
+3. Then focus store/tools and the day/focus UI.
