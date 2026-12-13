@@ -59,6 +59,12 @@
 - [ ] Locked language in the UI (`en`/`fa`/`auto`); show detected language.
       → AC: 20/20 English + 20/20 Persian commands transcribe; no dead
       Parakeet process; ASR p50 ≤ 400 ms; partials update once per request.
+- [ ] Size/specialization decision — see
+      `docs/research/asr-size-en-fa.md`. Test `beam_size=1`, `hotwords`, and a
+      locked language; evaluate GGUF `Q5_K_M` as the low-VRAM profile; only
+      then consider an EN+FA fine-tune / encoder prune.
+      → AC: transcript diff on 20+ real EN/FA utterances; VRAM and disk
+      numbers recorded in STATE.
 
 ## Stage 4 — optimize + clean the voice path
 

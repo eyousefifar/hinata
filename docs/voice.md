@@ -32,6 +32,16 @@ service. “TDT” in tinyasr means Token-and-Duration Transducer, not Telegram.
 Parakeet and Nemotron are not part of the runtime. They remain possible
 future accuracy experiments only with a new ADR.
 
+### Size and specialization
+
+Whisper `large-v3-turbo` is 809 M — ~78 % of that is the 32-layer encoder,
+~8 % token embeddings. There is no good smaller multilingual substitute:
+`whisper-small` (244 M) misses Persian badly, and its Persian fine-tunes sit
+at 19–48 % WER. Shrinking options, the Theta weight-editing question, and the
+recommendation (same-size bilingual fine-tune first, GGUF quant for VRAM,
+encoder pruning only later) are in
+[`docs/research/asr-size-en-fa.md`](research/asr-size-en-fa.md).
+
 ## TTS — Kokoro English + Cilla Lite Persian
 
 ### English — Kokoro-82M

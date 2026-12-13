@@ -56,6 +56,12 @@ fallback; Kokoro EN + Cilla FA)
   VRAM; MIT.
 - **tinyasr fallback (`HINATA_STT=tinyasr`):** 60M, 29 MiB; warm 50/42 ms;
   GPL-3.0. Kept only for CPU / CUDA-OOM cases.
+- **ASR size study:** checkpoint 1618 MB on disk, 1042 MiB VRAM, encoder is
+  ~78 % of the 809 M params. `whisper-small`/`medium` break Persian on our
+  own clips; published FA WER is 6.9 % for a Persian turbo fine-tune vs
+  18.7 % vanilla turbo vs 25.8 % for `whisper-small-persian`. Q4_K_M GGUF is
+  536 MB at ~0.1 WER cost. Theta cannot reduce parameter count. Details:
+  `docs/research/asr-size-en-fa.md`.
 - **Microphone permission (Linux):** the speak button failed with
   `NotAllowedError`; fixed with Tauri `on_permission_request` allowing
   `PermissionKind::Microphone` (WebKitGTK). A dev probe recorded 2.3 s
