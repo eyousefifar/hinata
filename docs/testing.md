@@ -16,10 +16,10 @@ engines in smoke/e2e; the day store is tested against in-memory SQLite.
 
 | Layer | Tool | Scope |
 |---|---|---|
-| Unit (Rust) | `cargo test` | TTS sidecar/router, tinyasr sidecar stub, day store, alarms, prompt, wav, splitter, command registry, fakes |
+| Unit (Rust) | `cargo test` | TTS sidecar/router, STT sidecar stub, day store, alarms, prompt, wav, splitter, command registry, fakes |
 | Unit (frontend) | `bun test` | MobX entities: session, history, tts |
-| Voice smoke | real sidecars | tinyasr on English/Persian WAVs; Cilla Persian WAV; Kokoros English HTTP |
-| Voice e2e | `bun e2e/run.mjs 20 [--kokoro]` | synthetic WAV → tinyasr → LLM on sixpath → TTS → first audio; median ≤ 2.5 s |
+| Voice smoke | real sidecars | Whisper on English/Persian WAVs; Cilla Persian WAV; Kokoros English HTTP |
+| Voice e2e | `bun e2e/run.mjs 20 [--kokoro]` | synthetic WAV → Whisper → LLM on sixpath → TTS → first audio; median ≤ 2.5 s |
 | Agent eval (planned) | `bun e2e/agent-eval.mjs` | 40 EN + 40 FA utterances; expected intent/tool/args; ≥ 90% |
 
 ## Commands
@@ -40,7 +40,12 @@ part of the default suite.
 ## Real voice smoke
 
 ```bash
-# ASR (16 kHz mono WAVs)
+# ASR — Whisper (any sample rate; resampled)
+printf '{"id":1,"wav":"/tmp/en.wav","langs":"en","beam":5}\n' | \
+  app/sidecars/stt-whisper/.venv/bin/python \
+  app/sidecars/stt-whisper/transcribe_whisper.py --serve --model large-v3-turbo
+
+# tinyasr fallback
 printf '{"id":1,"wav":"/tmp/en.wav","langs":"en","beam":4}\n' | \
   app/sidecars/stt-tinyasr/target/release/tinyasr-sidecar \
   --model models/en-fa.tzf.gz --vad models/silero_vad.onnx.gz

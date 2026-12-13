@@ -46,8 +46,19 @@ pub(crate) fn stt_beam() -> usize {
     std::env::var("HINATA_STT_BEAM")
         .ok()
         .and_then(|b| b.parse().ok())
-        .unwrap_or(4)
+        .unwrap_or(5)
         .max(1)
+}
+
+pub(crate) fn whisper_script_path() -> String {
+    env_or_envpath(
+        "HINATA_WHISPER_SCRIPT",
+        "app/sidecars/stt-whisper/transcribe_whisper.py",
+    )
+}
+
+pub(crate) fn whisper_model() -> String {
+    env_or("HINATA_WHISPER_MODEL", "large-v3-turbo")
 }
 
 /// The llama.cpp server on sixpath, through the SSH tunnel.

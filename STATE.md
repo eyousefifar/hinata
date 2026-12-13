@@ -3,8 +3,8 @@
 > Update this file at the end of every work session. Keep it short and factual.
 > Format: status per component, then "known broken", then "next".
 
-Last updated: 2026-12-13 (implementation pass: tinyasr ASR, Kokoro EN +
-Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
+Last updated: 2026-12-13 (Whisper large-v3-turbo ASR default, tinyasr CPU
+fallback; Kokoro EN + Cilla FA)
 
 ## Component status
 
@@ -12,8 +12,8 @@ Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
 |---|---|---|
 | Planning docs | **current** | `GOAL.md`, `STATE.md`, `TODO.md`, `docs/architecture.md`, `docs/agent.md`, `docs/voice.md`, `docs/testing.md`, `docs/architecture/layers.md`, active ADRs |
 | Mac app (`app/`) | **voice-first capsule** | Tauri 2 + React 19 + MobX 7 + Vite; 320×520 frameless; one text flow; CSS orb; PTT is click-to-toggle; App.tsx invoke-free; bun store tests 12/12 |
-| ASR (current) | **tinyasr `en-fa` sidecar; working** | `app/sidecars/stt-tinyasr`; warm Rust binary, model+VAD loaded once, JSON lines; partials/final use it; Parakeet code/config removed |
-| ASR language | **`HINATA_STT_LANG`** | `en`, `fa`, or `auto` (default `en,fa`); `HINATA_STT_BEAM` default 4 |
+| ASR (current) | **Whisper large-v3-turbo; working** | `app/sidecars/stt-whisper`; faster-whisper CUDA int8_float16, CPU fallback; JSON lines; tinyasr `HINATA_STT=tinyasr` fallback |
+| ASR language | **`HINATA_STT_LANG`** | `en`, `fa`, or `auto`; `HINATA_STT_BEAM` default 5 |
 | TTS English | **Kokoro MLX / Kokoros HTTP** | macOS: MLX sidecar; Linux: persistent `koko openai` on `:18093` via `KokoroHttpEngine`; `say` fallback |
 | TTS Persian | **Cilla Lite sidecar; working** | `app/sidecars/tts-cilla`; 100M, 24 kHz, voice prompt, CC BY-NC; gated model installed locally; warm JSON-line Python server |
 | TTS router | **script-based** | Persian script → Cilla; Latin → Kokoro; both warmed at launch |
@@ -24,13 +24,13 @@ Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
 | Global hotkey | **not built** | Target: Tauri global shortcut; Wayland caveat |
 | Web search | **removed** | SearXNG / `web_search` / `fetch_page` deleted |
 | LLM server (sixpath) | **running** | pinned CUDA llama.cpp, Empero Qwen3.8-9B distil, loopback `:8091`; app uses `:18091`; ADR-006 |
-| Tests | **Rust 30 + bun 12; live selftest passed** | `cargo test`; `bun test`; app selftest **2474–3171 ms** (TTS seed 594–748 + STT 86–109 + chat 1032–1039 + TTS 584–1449) |
+| Tests | **Rust 30 + bun 12; live Whisper selftest passed** | `cargo test`; `bun test`; app selftest **4359 ms** with Whisper (STT 527 + chat 1378 + TTS 1610 + seed 841) |
 | Packaging | **release `.app` builds** | 5.25 MB release binary; Cilla/Kokoros sidecars need bundling notes |
 
 ## Accepted stack (2026-12-13)
 
-- **ADR-014** — ASR: **tinyasr `en-fa`**; **Parakeet removed**; GPL-3.0;
-  not Telegram.
+- **ADR-014** — ASR: **Whisper large-v3-turbo** default; tinyasr CPU
+  fallback; no Telegram model exists; Whisper/tinyasr licenses documented.
 - **ADR-015** — TTS: **Kokoro English** (MLX Mac / Kokoros Linux) +
   **Cilla Lite Persian** (CC BY-NC, warm Python sidecar). Piper/tiny-ava are
   not the current stack.
@@ -47,18 +47,19 @@ Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
   `WEBKIT_DISABLE_DMABUF_RENDERER=1` on this NVIDIA/Wayland box. The release
   binary still opens a black window — use the dev build until packaging is
   fixed.
-- **Live selftest:** TTS seed 594–748 ms → STT 86–109 ms → chat first sentence
-  1032–1039 ms (first token 673–729 ms) → TTS 584–1449 ms;
-  **TOTAL 2474–3171 ms** (varies with the first sentence length). STT returned
-  `"Hello, this is a Hinata self-test."` on every run.
-- **tinyasr sidecar:** loads `en-fa` (langs `en`, `fa`); cold request
-  (process + model load + transcribe) **380 ms** English / **374 ms** Persian;
-  warm short-clip transcription **50 ms / 42 ms**. Model ~28.7 MiB gzip;
-  GPL-3.0. Sidecar now resamples 24 kHz TTS WAVs to 16 kHz.
+- **Live selftest (Whisper):** TTS seed 841 ms → STT 527 ms → chat first
+  sentence 1378 ms (first token 855 ms) → TTS 1610 ms; **TOTAL 4359 ms**.
+  STT returned `"Hello, this is a Hinata self-test."`
+- **Whisper large-v3-turbo:** 2.9 s English **614 ms**, 3.8 s Persian
+  **283 ms** on the 3080 with llama.cpp resident; app-warm STT 527 ms. It
+  correctly heard “Kokoro” (tinyasr heard “Kakoro”). Model load ~3 s; ~1 GB
+  VRAM; MIT.
+- **tinyasr fallback (`HINATA_STT=tinyasr`):** 60M, 29 MiB; warm 50/42 ms;
+  GPL-3.0. Kept only for CPU / CUDA-OOM cases.
 - **Microphone permission (Linux):** the speak button failed with
   `NotAllowedError`; fixed with Tauri `on_permission_request` allowing
   `PermissionKind::Microphone` (WebKitGTK). A dev probe recorded 2.3 s
-  (`rms=0.3568`, peak 1.0); tinyasr returned empty on the silence. The button
+  (`rms=0.3568`, peak 1.0); ASR returned empty on the silence. The button
   path is now unblocked.
 - **TTS router real smoke:** Kokoro English + Cilla Persian both produced
   non-trivial WAVs through the app's `TtsRouter`; Cilla loaded the gated model

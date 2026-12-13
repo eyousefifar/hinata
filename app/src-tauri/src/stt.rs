@@ -1,8 +1,8 @@
-//! Speech-to-text: one warm tinyasr sidecar (English + Persian).
+//! Speech-to-text: one warm JSON-line sidecar.
 //!
-//! The sidecar loads `en-fa.tzf` once and transcribes WAV files from JSON
-//! lines. The app keeps it alive; partials re-post the growing buffer, the
-//! final utterance is one request. No Parakeet process/server.
+//! Default: Whisper large-v3-turbo via faster-whisper (CUDA, EN+FA).
+//! Fallback: tinyasr `en-fa` (CPU, GPL-3.0) with `HINATA_STT=tinyasr`.
+//! Both speak the same protocol; the app only sees `SttEngine`.
 
 use crate::wav::with_wav_header;
 use serde::{Deserialize, Serialize};
@@ -20,9 +20,8 @@ pub struct TranscribeResult {
 pub trait SttEngine: Send + Sync {
     fn transcribe(&self, wav_path: &str) -> anyhow::Result<TranscribeResult>;
 
-    /// Raw 16 kHz mono i16 PCM — the hot path. Default wraps a WAV header
-    /// and goes via a temp file; the warm sidecar overrides with an in-memory
-    /// header + temp file (the sidecar still reads a path).
+    /// Raw 16 kHz mono i16 PCM — the hot path. The sidecar reads a path, so
+    /// wrap a WAV header and use a temp file; partials/final share this.
     fn transcribe_pcm(&self, pcm: &[u8]) -> anyhow::Result<TranscribeResult> {
         let wav = with_wav_header(pcm, 16000);
         let nanos = std::time::SystemTime::now()
@@ -36,7 +35,6 @@ pub trait SttEngine: Send + Sync {
         r
     }
 
-    /// Load the model / prove the sidecar is alive.
     fn warm(&self) -> anyhow::Result<()>;
 }
 
@@ -57,27 +55,20 @@ struct Proc {
     id: u64,
 }
 
-pub struct TinyAsrEngine {
+/// One warm sidecar process, one request at a time.
+pub struct SidecarStt {
     cli_path: String,
-    model_path: String,
-    vad_path: String,
+    args: Vec<String>,
     langs: String,
     beam: usize,
     state: Mutex<Option<Proc>>,
 }
 
-impl TinyAsrEngine {
-    pub fn new(
-        cli_path: String,
-        model_path: String,
-        vad_path: String,
-        langs: String,
-        beam: usize,
-    ) -> Self {
+impl SidecarStt {
+    pub fn new(cli_path: String, args: Vec<String>, langs: String, beam: usize) -> Self {
         Self {
             cli_path,
-            model_path,
-            vad_path,
+            args,
             langs,
             beam,
             state: Mutex::new(None),
@@ -86,21 +77,12 @@ impl TinyAsrEngine {
 
     fn spawn(&self) -> anyhow::Result<Proc> {
         let mut child = Command::new(&self.cli_path)
-            .args([
-                "--model",
-                &self.model_path,
-                "--vad",
-                &self.vad_path,
-                "--langs",
-                &self.langs,
-                "--beam",
-                &self.beam.to_string(),
-            ])
+            .args(&self.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .map_err(|e| anyhow::anyhow!("spawn tinyasr sidecar {}: {e}", self.cli_path))?;
+            .map_err(|e| anyhow::anyhow!("spawn stt sidecar {}: {e}", self.cli_path))?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
         let stdout = BufReader::new(child.stdout.take().ok_or_else(|| anyhow::anyhow!("no stdout"))?);
         Ok(Proc { child, stdin, stdout, id: 0 })
@@ -135,7 +117,7 @@ impl TinyAsrEngine {
             p.stdout.read_line(&mut line)?;
             if line.is_empty() {
                 *guard = None;
-                anyhow::bail!("tinyasr sidecar died");
+                anyhow::bail!("stt sidecar died");
             }
             match serde_json::from_str::<SidecarResponse>(line.trim()) {
                 Ok(m) if m.id == Some(id) => break m,
@@ -143,7 +125,7 @@ impl TinyAsrEngine {
             }
         };
         if !msg.ok {
-            anyhow::bail!("tinyasr error: {}", msg.error.unwrap_or_default());
+            anyhow::bail!("stt sidecar error: {}", msg.error.unwrap_or_default());
         }
         Ok(TranscribeResult {
             text: msg.text.trim().to_string(),
@@ -152,7 +134,7 @@ impl TinyAsrEngine {
     }
 }
 
-impl SttEngine for TinyAsrEngine {
+impl SttEngine for SidecarStt {
     fn transcribe(&self, wav_path: &str) -> anyhow::Result<TranscribeResult> {
         self.request(wav_path)
     }
@@ -165,11 +147,76 @@ impl SttEngine for TinyAsrEngine {
     }
 }
 
-impl Drop for TinyAsrEngine {
+impl Drop for SidecarStt {
     fn drop(&mut self) {
         if let Some(mut p) = self.state.lock().unwrap().take() {
             let _ = p.child.kill();
         }
+    }
+}
+
+/// tinyasr `en-fa` CPU fallback (`HINATA_STT=tinyasr`).
+pub struct TinyAsrEngine(SidecarStt);
+
+impl TinyAsrEngine {
+    pub fn new(
+        cli_path: String,
+        model_path: String,
+        vad_path: String,
+        langs: String,
+        beam: usize,
+    ) -> Self {
+        Self(SidecarStt::new(
+            cli_path,
+            vec![
+                "--model".into(),
+                model_path,
+                "--vad".into(),
+                vad_path,
+                "--langs".into(),
+                langs.clone(),
+                "--beam".into(),
+                beam.to_string(),
+            ],
+            langs,
+            beam,
+        ))
+    }
+}
+
+impl SttEngine for TinyAsrEngine {
+    fn transcribe(&self, wav_path: &str) -> anyhow::Result<TranscribeResult> {
+        self.0.transcribe(wav_path)
+    }
+    fn warm(&self) -> anyhow::Result<()> {
+        self.0.warm()
+    }
+}
+
+/// Whisper large-v3-turbo GPU sidecar (default).
+pub struct WhisperEngine(SidecarStt);
+
+impl WhisperEngine {
+    pub fn new(script_path: String, model: String, langs: String, beam: usize) -> Self {
+        let py = std::path::Path::new(&script_path)
+            .parent()
+            .map(|p| p.join(".venv/bin/python"))
+            .unwrap_or_else(|| std::path::PathBuf::from("python3"));
+        Self(SidecarStt::new(
+            py.to_string_lossy().into(),
+            vec![script_path, "--serve".into(), "--model".into(), model],
+            langs,
+            beam,
+        ))
+    }
+}
+
+impl SttEngine for WhisperEngine {
+    fn transcribe(&self, wav_path: &str) -> anyhow::Result<TranscribeResult> {
+        self.0.transcribe(wav_path)
+    }
+    fn warm(&self) -> anyhow::Result<()> {
+        self.0.warm()
     }
 }
 
@@ -183,32 +230,22 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("hinata-tinyasr-test-{tag}-{nanos}"));
+        let dir = std::env::temp_dir().join(format!("hinata-stt-test-{tag}-{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
-    fn fixture(tag: &str, body: &str) -> (TinyAsrEngine, PathBuf) {
+    fn fixture(tag: &str, body: &str) -> (SidecarStt, PathBuf) {
         let dir = tmpdir(tag);
-        let script = dir.join("tinyasr_stub.py");
+        let script = dir.join("stub.py");
         std::fs::write(&script, body).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let model = dir.join("model.tzf");
-        let vad = dir.join("vad.onnx");
-        std::fs::write(&model, b"stub").unwrap();
-        std::fs::write(&vad, b"stub").unwrap();
         (
-            TinyAsrEngine::new(
-                script.to_string_lossy().into(),
-                model.to_string_lossy().into(),
-                vad.to_string_lossy().into(),
-                "en,fa".into(),
-                4,
-            ),
+            SidecarStt::new(script.to_string_lossy().into(), vec![], "en,fa".into(), 5),
             dir,
         )
     }
@@ -221,7 +258,7 @@ for line in sys.stdin:
 "#;
 
     #[test]
-    fn tinyasr_transcribes_and_reuses_the_sidecar() {
+    fn sidecar_transcribes_and_reuses_the_process() {
         let (engine, _dir) = fixture("ok", OK);
         let a = engine.transcribe_pcm(&[0u8; 3200]).expect("transcribe");
         assert_eq!(a.text, "stub transcript");
@@ -230,7 +267,7 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn tinyasr_reports_sidecar_errors() {
+    fn sidecar_reports_errors() {
         let err = r#"#!/usr/bin/env python3
 import sys, json
 for line in sys.stdin:
@@ -243,21 +280,20 @@ for line in sys.stdin:
     }
 
     #[test]
-    #[ignore = "real sidecar: tinyasr binary + models must be built"]
-    fn real_tinyasr_smoke() {
+    #[ignore = "real sidecars + models must be installed"]
+    fn real_whisper_smoke() {
         let wav = std::env::var("HINATA_ASR_TEST_WAV").expect("set HINATA_ASR_TEST_WAV");
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let engine = TinyAsrEngine::new(
-            root.join("app/sidecars/stt-tinyasr/target/release/tinyasr-sidecar")
+        let engine = WhisperEngine::new(
+            root.join("app/sidecars/stt-whisper/transcribe_whisper.py")
                 .to_string_lossy()
                 .into(),
-            root.join("models/en-fa.tzf.gz").to_string_lossy().into(),
-            root.join("models/silero_vad.onnx.gz").to_string_lossy().into(),
+            "large-v3-turbo".into(),
             "en,fa".into(),
-            4,
+            5,
         );
         let r = engine.transcribe(&wav).expect("transcribe");
         assert!(!r.text.trim().is_empty(), "empty transcript");
-        eprintln!("real tinyasr: {}ms {:?}", r.elapsed_ms, r.text);
+        eprintln!("whisper: {}ms {:?}", r.elapsed_ms, r.text);
     }
 }

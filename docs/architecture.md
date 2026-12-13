@@ -8,7 +8,7 @@ listen in the background.
 flowchart TB
     subgraph APP["Hinata.app — Mac / Linux"]
         HK["Global hotkey / PTT"] --> MIC["Mic capture<br/>16 kHz mono"]
-        MIC --> ASR["ASR sidecar<br/>tinyasr en-fa"]
+        MIC --> ASR["ASR sidecar<br/>Whisper large-v3-turbo<br/>(tinyasr fallback)"]
         ASR --> INTENT["Intent router<br/>DayQuery · DayWrite<br/>Focus · Chat · Destructive"]
         INTENT --> CTX["Day snapshot<br/>(pre-fetched for queries)"]
         INTENT --> AGENT["rig agent<br/>tool subsets"]
@@ -37,7 +37,7 @@ flowchart TB
 
 | Layer | macOS (M4) | Linux (x86_64) |
 |---|---|---|
-| ASR | tinyasr en-fa, CPU (warm sidecar) | tinyasr en-fa, CPU (warm sidecar) |
+| ASR | Whisper large-v3-turbo, CUDA (tinyasr CPU fallback) | Whisper large-v3-turbo, CUDA (tinyasr CPU fallback) |
 | TTS English | Kokoro-82M MLX (`tts-mlx` sidecar) | Kokoros Rust CUDA via HTTP (`:18093`) |
 | TTS Persian | Cilla Lite (`tts-cilla` sidecar) | Cilla Lite (`tts-cilla` sidecar) |
 | LLM | sixpath llama.cpp via tunnel (or local) | local llama.cpp or sixpath |
@@ -50,15 +50,15 @@ Kokoro MLX is the fastest Mac option, Kokoros CUDA is the fastest Linux option,
 and Cilla Lite is the Persian engine. They sit behind one `TtsEngine` trait;
 the rest of the app does not know which one is running.
 
-> **Stack decision:** Kokoro English + Cilla Lite Persian; tinyasr ASR.
-> Parakeet/Piper/tiny-ava are not in the runtime. ADR-014/015.
+> **Stack decision:** Whisper ASR, Kokoro English + Cilla Lite Persian.
+> Parakeet/Piper/tiny-ava are not in the runtime; tinyasr is the CPU fallback.
 
 ## Components
 
 | Component | Where | Responsibility |
 |---|---|---|
 | Capture | `app/src/core/capture.ts` | 16 kHz mono int16; AudioWorklet; NS/AGC off |
-| ASR | `src-tauri/src/stt.rs` | warm tinyasr sidecar; English + Persian |
+| ASR | `src-tauri/src/stt.rs` | warm Whisper sidecar; tinyasr CPU fallback |
 | Intent | `src-tauri/src/agent/intent.rs` | deterministic route → toolset/context |
 | Agent | `src-tauri/src/agent/` | rig loop, prompt, tools, pending confirmation |
 | Day store | `src-tauri/src/assistant.rs` | tasks, events, memories, alarms, focus |
@@ -86,10 +86,9 @@ The frontend layering law is [architecture/layers.md](architecture/layers.md).
 
 ## Voice pipeline
 
-- **ASR:** tinyasr `en-fa`, 60M int4, ~29 MB, VAD + batch per request
-  (partials re-post the growing buffer). One language locked by default; auto
-  mode passes `en,fa`. `beam` 4 only for full-context re-decodes; streaming
-  text is greedy.
+- **ASR:** Whisper large-v3-turbo via faster-whisper (CUDA int8_float16,
+  ~1 GB, MIT); tinyasr `en-fa` CPU fallback. Batch per request; partials
+  re-post the growing buffer.
 - **TTS:** sentence-level. Persian-script sentences → Cilla Lite; Latin →
   Kokoro. Mixed sentences use the dominant script.
 - **Barge-in:** session token moves; stop both TTS engines, cancel the LLM
@@ -117,7 +116,7 @@ Rust; dates are computed/validated in Rust, not trusted from the model.
 
 | Stage | Target | Notes |
 |---|---|---|
-| ASR final (tinyasr) | 100–400 ms | CPU, 29 MB model |
+| ASR final (Whisper) | 200–600 ms | GPU, ~1 GB model; tinyasr fallback 50–400 ms |
 | Intent + snapshot | < 20 ms | deterministic; local SQLite |
 | LLM first token | 50–500 ms | distil on the 3080, warm |
 | Tool round (writes only) | +100–300 ms | one extra model pass |
@@ -148,7 +147,7 @@ Day queries skip the tool round, so the median should stay under ~2 s.
 
 ## Design references
 
-- ASR: [ADR-014](decisions/ADR-014-asr-tinyasr-en-fa.md)
+- ASR: [ADR-014](decisions/ADR-014-asr-whisper.md)
 - TTS: [ADR-015](decisions/ADR-015-tts-kokoro-cilla.md)
 - Interaction: [ADR-016](decisions/ADR-016-active-assistant.md)
 - Focus/tools: [ADR-017](decisions/ADR-017-focus-and-tools.md)

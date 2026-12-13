@@ -16,9 +16,8 @@ const urlIdx = args.indexOf("--url");
 const BASE = urlIdx >= 0 ? args[urlIdx + 1] : "http://127.0.0.1:18091/v1";
 const MODEL = "qwen3.8-9b-distill-q4km";
 const ROOT = new URL("..", import.meta.url).pathname;
-const TINYASR = `${ROOT}app/sidecars/stt-tinyasr/target/release/tinyasr-sidecar`;
-const TINYASR_MODEL = `${ROOT}models/en-fa.tzf.gz`;
-const TINYASR_VAD = `${ROOT}models/silero_vad.onnx.gz`;
+const WHISPER_PY = `${ROOT}app/sidecars/stt-whisper/.venv/bin/python`;
+const WHISPER_SCRIPT = `${ROOT}app/sidecars/stt-whisper/transcribe_whisper.py`;
 const WORK = mkdtempSync(join(tmpdir(), "hinata-e2e-"));
 
 const QUESTIONS = [
@@ -35,16 +34,16 @@ const sayWav = async (text, out) =>
   pexec("say", ["-o", out, "--data-format=LEI16@16000", text]);
 const transcribe = async (wav) => {
   const proc = Bun.spawn(
-    [TINYASR, "--model", TINYASR_MODEL, "--vad", TINYASR_VAD, "--langs", "en", "--beam", "4"],
+    [WHISPER_PY, WHISPER_SCRIPT, "--serve", "--model", "large-v3-turbo"],
     { stdin: "pipe", stdout: "pipe", stderr: "ignore" },
   );
-  proc.stdin.write(JSON.stringify({ id: 1, wav, langs: "en", beam: 4 }) + "\n");
+  proc.stdin.write(JSON.stringify({ id: 1, wav, langs: "en", beam: 5 }) + "\n");
   proc.stdin.end();
   const out = await new Response(proc.stdout).text();
   proc.kill();
   const line = out.trim().split("\n").filter(Boolean).pop();
   const msg = JSON.parse(line);
-  if (!msg.ok) throw new Error(msg.error || "tinyasr failed");
+  if (!msg.ok) throw new Error(msg.error || "whisper failed");
   return msg.text.trim();
 };
 async function chatFirstSentence(text) {

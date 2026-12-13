@@ -1,41 +1,36 @@
 # Voice — ASR and TTS
 
-Chosen stack: **tinyasr `en-fa` for speech in**, **Kokoro for English out**,
-**Cilla Lite for Persian out**. All runtime speech is local; only the LLM call
-leaves the machine.
+Chosen stack: **Whisper large-v3-turbo for speech in** (tinyasr CPU
+fallback), **Kokoro for English out**, **Cilla Lite for Persian out**. All
+runtime speech is local; only the LLM call leaves the machine.
 
-## ASR — tinyasr `en-fa`
+**Telegram has no public ASR model.** Its in-app transcription is a closed
+service. “TDT” in tinyasr means Token-and-Duration Transducer, not Telegram.
 
-[dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) is an independent
-**GPL-3.0-or-later** project. It is **not Telegram**: the models are custom
-Zipformer2/Zapformer **TDT** (Token-and-Duration Transducer) int4 `.tzf`
-files, trained primarily on YODAS v3, with Silero VAD. “TDT” is not
-“Telegram”.
+## ASR — Whisper large-v3-turbo (default)
 
-- **Model:** `models/en-fa.tzf.gz` — 60M params, ~28.7 MiB gzip, ~46 MB
-  loaded. VAD: `models/silero_vad.onnx.gz`. Batch per request (partials
-  re-post the growing buffer); the model's VAD splits sentences internally.
-- **Languages:** English + Persian in one model; language switching.
-- **Sidecar:** `app/sidecars/stt-tinyasr/` — a warm Rust binary using the
-  tinyasr API. It loads the model once and answers JSON lines:
-  `{"id", "wav", "langs", "beam"}` → `{"ok","text","lang","ms"}`.
-- **App engine:** `TinyAsrEngine` spawns it once; partials re-post the growing
-  buffer, the final utterance is one request. Model + VAD are gunzipped by the
-  sidecar.
-- **Language:** `HINATA_STT_LANG=en|fa|auto` (default `auto` = `en,fa`).
-  Lock one language for speed/accuracy; auto passes both and lets tinyasr pick.
-  Locked language also fixes the “starts in the wrong language” integration
-  bug.
-- **Beam:** `HINATA_STT_BEAM` (default 4; 1 = greedy).
-- **Measured on sixpath CPU** (short clips): English 50 ms, Persian 42 ms
-  after model load. Model load is a one-time startup cost.
-- **License:** GPL-3.0-or-later for the library and models. Fine for private
-  use; distribution requires source/notice compliance.
-- **Models:** downloaded on setup; never committed. SHA-256 in
-  `docs/decisions/ADR-014-asr-tinyasr-en-fa.md`.
+- **Model:** Whisper `large-v3-turbo` via `faster-whisper`; multilingual
+  English + Persian, MIT. CUDA `int8_float16` on the RTX 3080; automatic CPU
+  `int8` fallback if CUDA fails.
+- **Sidecar:** `app/sidecars/stt-whisper/transcribe_whisper.py`; warm Python
+  process, JSON lines `{id,wav,langs,beam}` →
+  `{ok,text,lang,ms}`. Resamples any WAV to 16 kHz.
+- **App engine:** `WhisperEngine` spawns the venv Python + script once;
+  partials/final share the path.
+- **Language:** `HINATA_STT_LANG=en|fa|auto` (default auto). Whisper language
+  ID handles auto; locked languages are passed through.
+- **Beam:** `HINATA_STT_BEAM` (default 5).
+- **Measured (RTX 3080, llama.cpp resident):** 2.9 s English **614 ms**,
+  3.8 s Persian **283 ms**; app selftest (2.9 s TTS seed) **527 ms** warm.
+  Model load ~3 s; VRAM ~1 GB.
+- **Quality:** correctly heard “Kokoro” where tinyasr heard “Kakoro”;
+  Persian transcript exact on the smoke clip.
+- **Fallback:** `HINATA_STT=tinyasr` uses the 60M CPU model
+  (`models/en-fa.tzf.gz` + `silero_vad.onnx.gz`; GPL-3.0). It is not
+  Telegram either. It is smaller/slower-accuracy, useful if CUDA OOMs.
 
-Parakeet, Whisper, and Nemotron are not part of the runtime. They remain
-possible future accuracy upgrades only with a new ADR.
+Parakeet and Nemotron are not part of the runtime. They remain possible
+future accuracy experiments only with a new ADR.
 
 ## TTS — Kokoro English + Cilla Lite Persian
 
@@ -87,11 +82,16 @@ with Cilla until they dominate. Both engines are warmed at startup.
 
 | Env | Default | Meaning |
 |---|---|---|
-| `HINATA_STT_BIN` | `app/sidecars/stt-tinyasr/target/release/tinyasr-sidecar` | ASR sidecar |
-| `HINATA_STT_MODEL` | `models/en-fa.tzf.gz` | ASR model |
-| `HINATA_STT_VAD` | `models/silero_vad.onnx.gz` | VAD |
-| `HINATA_STT_LANG` | `auto` | `en`, `fa`, or `auto` (en,fa) |
-| `HINATA_STT_BEAM` | `4` | 1 = greedy |
+| `HINATA_STT` | `whisper` | `whisper` or `tinyasr` |
+| `HINATA_WHISPER_SCRIPT` | `app/sidecars/stt-whisper/transcribe_whisper.py` | Whisper sidecar |
+| `HINATA_WHISPER_MODEL` | `large-v3-turbo` | Whisper model |
+| `HINATA_WHISPER_DEVICE` | `cuda` | `cuda` or `cpu` |
+| `HINATA_WHISPER_COMPUTE` | `int8_float16` | CTranslate2 compute type |
+| `HINATA_STT_BIN` | `app/sidecars/stt-tinyasr/target/release/tinyasr-sidecar` | tinyasr fallback |
+| `HINATA_STT_MODEL` | `models/en-fa.tzf.gz` | tinyasr model |
+| `HINATA_STT_VAD` | `models/silero_vad.onnx.gz` | tinyasr VAD |
+| `HINATA_STT_LANG` | `auto` | `en`, `fa`, or `auto` |
+| `HINATA_STT_BEAM` | `5` | 1 = greedy |
 | `HINATA_TTS_EN` | OS default | `kokoro-mlx`, `kokoro-http`, `say` |
 | `HINATA_KOKO_PORT` | `18093` | Kokoros server port |
 | `HINATA_CILLA_SCRIPT` | `app/sidecars/tts-cilla/speak_cilla.py` | Cilla sidecar |
@@ -100,11 +100,13 @@ with Cilla until they dominate. Both engines are warmed at startup.
 
 ## Model files and licenses
 
+- Whisper large-v3-turbo: downloaded/cached by faster-whisper (~1.6 GB);
+  MIT.
 - tinyasr: `models/en-fa.tzf.gz` (SHA-256
   `026ec5da9f9eede7619f2c18e1fe2766a389dd6368f998572d2edc7cb9e36411`),
   `models/silero_vad.onnx.gz` (SHA-256
   `4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13`);
-  GPL-3.0.
+  GPL-3.0; fallback only.
 - Kokoro: MLX/ONNX weights + `voices-v1.0.bin`; Apache-2.0.
 - Cilla Lite: `model.safetensors` + `config.yaml` + tokenizer + voice prompts;
   CC BY-NC 4.0; gated.
@@ -112,6 +114,8 @@ with Cilla until they dominate. Both engines are warmed at startup.
 
 ## Sources
 
+- Whisper / faster-whisper: https://github.com/SYSTRAN/faster-whisper
+- Whisper model: https://huggingface.co/openai/whisper-large-v3-turbo
 - tinyasr: https://github.com/dkaraush/tinyasr
 - Kokoro-82M: https://huggingface.co/hexgrad/Kokoro-82M
 - Kokoros: https://github.com/lucasjinreal/Kokoros

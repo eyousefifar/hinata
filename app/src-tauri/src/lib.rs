@@ -24,7 +24,7 @@ use tauri::webview::{PermissionKind, PermissionResponse};
 use agent::RigAgentEngine;
 use chat::{ChatEngine, LlamaChatEngine};
 use commands::AppState;
-use stt::{SttEngine, TinyAsrEngine};
+use stt::{SttEngine, TinyAsrEngine, WhisperEngine};
 use tts::{CillaEngine, KokoroEngine, KokoroHttpEngine, SayEngine, TtsEngine, TtsRouter};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -50,16 +50,33 @@ fn plain_chat_engine(base_url: String, cancel: Arc<AtomicBool>) -> LlamaChatEngi
     }
 }
 
-/// Warm tinyasr sidecar. Returns the concrete engine alongside the trait
-/// object so the warm chain can reach `warm()`.
-fn select_stt() -> (Arc<dyn SttEngine>, Option<Arc<TinyAsrEngine>>) {
-    let engine = Arc::new(TinyAsrEngine::new(
-        config::stt_sidecar_path(),
-        config::stt_model_path(),
-        config::stt_vad_path(),
-        config::stt_langs(),
-        config::stt_beam(),
-    ));
+/// Whisper is the default (GPU, quality); tinyasr is the CPU fallback.
+fn select_stt() -> (Arc<dyn SttEngine>, Option<Arc<dyn SttEngine>>) {
+    let langs = config::stt_langs();
+    let beam = config::stt_beam();
+    let mode = std::env::var("HINATA_STT").unwrap_or_else(|_| "whisper".into());
+    let engine: Arc<dyn SttEngine> = match mode.as_str() {
+        "tinyasr" => Arc::new(TinyAsrEngine::new(
+            config::stt_sidecar_path(),
+            config::stt_model_path(),
+            config::stt_vad_path(),
+            langs,
+            beam,
+        )),
+        _ => {
+            app_log(&format!(
+                "[stt] whisper model={} script={}",
+                config::whisper_model(),
+                config::whisper_script_path()
+            ));
+            Arc::new(WhisperEngine::new(
+                config::whisper_script_path(),
+                config::whisper_model(),
+                langs,
+                beam,
+            ))
+        }
+    };
     (engine.clone(), Some(engine))
 }
 
@@ -155,7 +172,7 @@ fn select_chat(
 /// sidecars, and two Kokoro processes contending for Metal at launch can
 /// wedge the warm chain. Kill strays; our own are spawned after this.
 fn kill_stale_sidecars() {
-    for stray in ["speak_mlx.py", "speak_cilla.py", "tinyasr-sidecar"] {
+    for stray in ["speak_mlx.py", "speak_cilla.py", "tinyasr-sidecar", "transcribe_whisper.py"] {
         let _ = std::process::Command::new("pkill").args(["-f", stray]).output();
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -163,7 +180,7 @@ fn kill_stale_sidecars() {
 
 /// Startup warm, strictly serialized: TTS first (MLX graph compile is
 /// fragile under GPU contention), then the ASR model load.
-fn spawn_warm_chain(tts: Arc<dyn TtsEngine>, warm_stt: Option<Arc<TinyAsrEngine>>) {
+fn spawn_warm_chain(tts: Arc<dyn TtsEngine>, warm_stt: Option<Arc<dyn SttEngine>>) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(500));
         {

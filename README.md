@@ -9,8 +9,8 @@ interrupt me with unsolicited suggestions.
 
 - **Platforms:** macOS (M4) and Linux.
 - **Day data:** tasks, events, memories, alarms, focus sessions — local SQLite.
-- **ASR:** tinyasr `en-fa` (English + Persian, 60M int4, ~29 MB, GPL-3.0) in a
-  warm Rust sidecar.
+- **ASR:** Whisper `large-v3-turbo` via faster-whisper (English + Persian,
+  CUDA; CPU/tinyasr fallback).
 - **TTS:** Kokoro for English (MLX on Mac / Kokoros CUDA on Linux) + **Cilla
   Lite** for Persian (100M, 24 kHz, CC BY-NC, warm Python sidecar).
 - **Brain:** Qwen3.8-9B distil on `sixpath` (llama.cpp) over a loopback
@@ -34,8 +34,9 @@ Local-first, no cloud in the voice or data path.
 
 ```bash
 # one-time speech setup
-bash app/sidecars/stt-tinyasr/setup.sh      # tinyasr models + binary
-bash app/sidecars/tts-cilla/setup.sh        # Cilla Lite venv + gated model
+bash app/sidecars/stt-whisper/setup.sh       # Whisper (downloads model on first run)
+bash app/sidecars/stt-tinyasr/setup.sh       # optional CPU fallback
+bash app/sidecars/tts-cilla/setup.sh         # Cilla Lite venv + gated model
 
 cd app
 bun install

@@ -45,18 +45,17 @@
       → AC: EN and FA replies are audible; first audio ≤ 900 ms; no orphaned
       sidecars; missing Cilla model gives a clear error.
 
-## Stage 3 — ASR: tinyasr, remove Parakeet
+## Stage 3 — ASR: Whisper default, tinyasr fallback
 
-- [x] tinyasr sidecar crate (`app/sidecars/stt-tinyasr`) pinned to upstream
-      rev `70ba462`; models `en-fa.tzf.gz` + `silero_vad.onnx.gz`.
-- [x] `TinyAsrEngine` replaces `ParakeetEngine`/`ServerStt`; warm JSON-line
-      sidecar; partials/final use the same path.
-- [x] Config: `HINATA_STT_BIN`, `HINATA_STT_MODEL`, `HINATA_STT_VAD`,
-      `HINATA_STT_LANG`, `HINATA_STT_BEAM`.
-- [x] Real smoke test: English 50 ms, Persian 42 ms after model load.
-- [x] Delete `e2e/stt-bench.mjs`; update `e2e/run.mjs` to the tinyasr sidecar.
-- [x] Remove the remaining `parakeet.cpp` references from config/docs/
-      `.gitignore`; no dead Parakeet process.
+- [x] Whisper sidecar (`app/sidecars/stt-whisper`, faster-whisper,
+      large-v3-turbo, CUDA int8_float16, CPU fallback).
+- [x] `WhisperEngine` is the default; `HINATA_STT=tinyasr` keeps the 60M CPU
+      fallback. Shared `SidecarStt` protocol.
+- [x] Config: `HINATA_WHISPER_SCRIPT/MODEL`, `HINATA_WHISPER_DEVICE/COMPUTE`,
+      `HINATA_STT_LANG`, `HINATA_STT_BEAM` (default 5).
+- [x] Real smoke: English **614 ms**, Persian **283 ms**; app-warm **527 ms**;
+      “Kokoro” correct (tinyasr heard “Kakoro”).
+- [x] Delete `e2e/stt-bench.mjs`; `e2e/run.mjs` uses the Whisper sidecar.
 - [ ] Locked language in the UI (`en`/`fa`/`auto`); show detected language.
       → AC: 20/20 English + 20/20 Persian commands transcribe; no dead
       Parakeet process; ASR p50 ≤ 400 ms; partials update once per request.
