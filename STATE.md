@@ -24,7 +24,7 @@ Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
 | Global hotkey | **not built** | Target: Tauri global shortcut; Wayland caveat |
 | Web search | **removed** | SearXNG / `web_search` / `fetch_page` deleted |
 | LLM server (sixpath) | **running** | pinned CUDA llama.cpp, Empero Qwen3.8-9B distil, loopback `:8091`; app uses `:18091`; ADR-006 |
-| Tests | **Rust 30 + bun 12; live selftest passed** | `cargo test`; `bun test`; app selftest TOTAL **2474 ms** (TTS seed 748 + STT 109 + chat 1032 + TTS 584) |
+| Tests | **Rust 30 + bun 12; live selftest passed** | `cargo test`; `bun test`; app selftest **2474–3171 ms** (TTS seed 594–748 + STT 86–109 + chat 1032–1039 + TTS 584–1449) |
 | Packaging | **release `.app` builds** | 5.25 MB release binary; Cilla/Kokoros sidecars need bundling notes |
 
 ## Accepted stack (2026-12-13)
@@ -43,12 +43,14 @@ Cilla Lite FA, Parakeet removed; ADR-014/015 accepted)
 
 ## Measured / verified (2026-12-13)
 
-- **App launched (Linux/X11):** UI renders; WebKitGTK needs
-  `WEBKIT_DISABLE_DMABUF_RENDERER=1` on this NVIDIA/Wayland box.
-- **Live selftest:** TTS seed 748 ms → STT 109 ms → chat first sentence
-  1032 ms (first token 729 ms) → TTS 584 ms; **TOTAL 2474 ms**. STT returned
-  `"Hello, this is a Hinata self-test."`; chat replied
-  `"Hello! I'm ready to help you with your day."`
+- **App launched (Linux/X11):** dev build UI renders; WebKitGTK needs
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` on this NVIDIA/Wayland box. The release
+  binary still opens a black window — use the dev build until packaging is
+  fixed.
+- **Live selftest:** TTS seed 594–748 ms → STT 86–109 ms → chat first sentence
+  1032–1039 ms (first token 673–729 ms) → TTS 584–1449 ms;
+  **TOTAL 2474–3171 ms** (varies with the first sentence length). STT returned
+  `"Hello, this is a Hinata self-test."` on every run.
 - **tinyasr sidecar:** loads `en-fa` (langs `en`, `fa`); cold request
   (process + model load + transcribe) **380 ms** English / **374 ms** Persian;
   warm short-clip transcription **50 ms / 42 ms**. Model ~28.7 MiB gzip;
