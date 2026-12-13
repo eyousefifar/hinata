@@ -4,7 +4,7 @@
 > Format: status per component, then "known broken", then "next".
 
 Last updated: 2026-12-13 (Whisper large-v3-turbo ASR default, tinyasr CPU
-fallback; Kokoro EN + Cilla FA)
+fallback; Kokoro EN + Cilla FA; **model optimization deferred — app first**)
 
 ## Component status
 
@@ -14,6 +14,7 @@ fallback; Kokoro EN + Cilla FA)
 | Mac app (`app/`) | **voice-first capsule** | Tauri 2 + React 19 + MobX 7 + Vite; 320×520 frameless; one text flow; CSS orb; PTT is click-to-toggle; App.tsx invoke-free; bun store tests 12/12 |
 | ASR (current) | **Whisper large-v3-turbo; working** | `app/sidecars/stt-whisper`; faster-whisper CUDA int8_float16, CPU fallback; JSON lines; tinyasr `HINATA_STT=tinyasr` fallback |
 | ASR language | **`HINATA_STT_LANG`** | `en`, `fa`, or `auto`; `HINATA_STT_BEAM` default 5 |
+| ASR model size | **deferred** | 1618 MB disk / 1042 MiB VRAM; keep turbo (ADR-019). Research + time budget in `docs/research/asr-size-en-fa.md` |
 | TTS English | **Kokoro MLX / Kokoros HTTP** | macOS: MLX sidecar; Linux: persistent `koko openai` on `:18093` via `KokoroHttpEngine`; `say` fallback |
 | TTS Persian | **Cilla Lite sidecar; working** | `app/sidecars/tts-cilla`; 100M, 24 kHz, voice prompt, CC BY-NC; gated model installed locally; warm JSON-line Python server |
 | TTS router | **script-based** | Persian script → Cilla; Latin → Kokoro; both warmed at launch |
@@ -38,6 +39,9 @@ fallback; Kokoro EN + Cilla FA)
   proactive speech; user-set alarms/timers only.
 - **ADR-017** — focus sessions + intent/tool surface; day queries use a
   pre-fetched snapshot, writes use forced tools, destructive actions confirm.
+- **ADR-019** — ASR model optimization **deferred**; keep turbo, put the next
+  weeks into the app. Revisit only if VRAM blocks normal use or accuracy is
+  still the top complaint after the real eval set exists.
 - **ADR-018** — bake-off protocol kept for future engine changes (superseded
   for this stack).
 
@@ -87,18 +91,29 @@ fallback; Kokoro EN + Cilla FA)
 3. **ASR is batch-per-request**, not native streaming partials: partials
    re-post the growing buffer every 800 ms. Works, but not the final latency
    shape.
-4. **No real-mic WER** for English/Persian yet; the live selftest and mic
-   probe used TTS audio / silence.
+4. **No real-mic WER** yet. One 17 s casual Persian clip was transcribed by
+   all three Whisper sizes: turbo is coherent but imperfect, medium/small are
+   noise. The 200-utterance eval set is Stage 8 work.
 5. **Port 8091 is occupied by an unrelated Ball static server** on this
    machine; llama.cpp was run on **8092** for the live test. The app default
    remains `:18091` for the Mac tunnel.
 6. **`playLoop` timeout fixed**, but no regression test for a rejected
    `audio.play()` yet.
-7. **No focus sessions, day view, or global hotkey.**
+7. **No focus sessions, day view, or global hotkey.** These are now the
+   active work (Stages 5–8).
+8. **Release build opens a black window** on this NVIDIA/Wayland box; the dev
+   build needs `WEBKIT_DISABLE_DMABUF_RENDERER=1`. Must be fixed before the
+   app is usable daily (Stage 8).
 
 ## Next
 
-1. Set the app's chat endpoint for this machine (`HINATA_CHAT_URL=…
-   :8092/v1`) or free `:8091`; keep llama.cpp running.
-2. Real-mic English and Persian turns; check barge-in.
-3. Then focus store/tools and the day/focus UI.
+App-first, per ADR-019:
+
+1. **Stage 5** — `focus_sessions` store, day snapshot query, focus tools,
+   missing task/event/alarm CRUD.
+2. **Stage 6** — intent router (`DayQuery`/`DayWrite`/`Focus`/`Chat`/
+   `Destructive`), pre-fetched day snapshot, Rust-owned confirmation.
+3. **Stage 7** — global hotkey, day panel, focus strip, text input, ASR
+   language control + `hotwords`/greedy ride-alongs.
+4. **Stage 8** — 200-utterance EN/FA eval set, command matrix, release black
+   window, bundling, first-audio ≤ 900 ms.

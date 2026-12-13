@@ -10,7 +10,7 @@ Working in this repo? Read these, in order, before touching anything:
 4. `docs/decisions/ADR-013-day-assistant-pivot.md`,
    `ADR-014-asr-whisper.md`, `ADR-015-tts-kokoro-cilla.md`,
    `ADR-016-active-assistant.md`, `ADR-017-focus-and-tools.md`,
-   `ADR-018-voice-bakeoff.md`.
+   `ADR-018-voice-bakeoff.md`, `ADR-019-defer-asr-optimization.md`.
 5. `docs/architecture.md`, `docs/agent.md`, `docs/voice.md`,
    `docs/testing.md`, `docs/architecture/layers.md`.
 

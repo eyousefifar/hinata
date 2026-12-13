@@ -5,11 +5,17 @@
 
 ## Stages
 
+> **Re-plan 2026-12-13.** Model optimization is deferred — see
+> `docs/decisions/ADR-019-defer-asr-optimization.md`. Stages 2–4 are
+> functionally complete; their remaining acceptance criteria moved to Stage 7
+> (ASR language UI) and Stage 8 (eval set, packaging). The active ladder is
+> **5 → 8**, in that order.
+
 - [x] **Stage 1 — design + lean repo** (done 2026-12-13)
-- [ ] **Stage 2 — TTS: Kokoro English + Cilla Lite Persian** (current)
-- [ ] **Stage 3 — ASR: tinyasr, remove Parakeet** (current)
-- [ ] Stage 4 — optimize + clean the voice path
-- [ ] Stage 5 — focus store + day tools
+- [x] **Stage 2 — TTS: Kokoro English + Cilla Lite Persian** (core done)
+- [x] **Stage 3 — ASR: Whisper default, tinyasr fallback** (core done)
+- [x] **Stage 4 — optimize + clean the voice path** (cleanup done)
+- [ ] **Stage 5 — focus store + day tools** (current)
 - [ ] Stage 6 — agent context, toolsets, confirmation
 - [ ] Stage 7 — global hotkey + day/focus UI
 - [ ] Stage 8 — EN/FA e2e + packaging
@@ -41,9 +47,7 @@
       UI renders with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 - [x] WebKitGTK mic permission: Tauri `on_permission_request` allows
       Microphone; `getUserMedia` recorded 2.3 s. Speak button unblocked.
-- [ ] Bundle/launch notes: Cilla `.venv`/`model/` and Kokoros env paths.
-      → AC: EN and FA replies are audible; first audio ≤ 900 ms; no orphaned
-      sidecars; missing Cilla model gives a clear error.
+- Bundling and the ≤900 ms first-audio check moved to Stage 8.
 
 ## Stage 3 — ASR: Whisper default, tinyasr fallback
 
@@ -56,25 +60,19 @@
 - [x] Real smoke: English **614 ms**, Persian **283 ms**; app-warm **527 ms**;
       “Kokoro” correct (tinyasr heard “Kakoro”).
 - [x] Delete `e2e/stt-bench.mjs`; `e2e/run.mjs` uses the Whisper sidecar.
-- [ ] Locked language in the UI (`en`/`fa`/`auto`); show detected language.
-      → AC: 20/20 English + 20/20 Persian commands transcribe; no dead
-      Parakeet process; ASR p50 ≤ 400 ms; partials update once per request.
-- [ ] Size/specialization decision — see
-      `docs/research/asr-size-en-fa.md`. Test `beam_size=1`, `hotwords`, and a
-      locked language; evaluate GGUF `Q5_K_M` as the low-VRAM profile; only
-      then consider an EN+FA fine-tune / encoder prune.
-      → AC: transcript diff on 20+ real EN/FA utterances; VRAM and disk
-      numbers recorded in STATE.
+- [x] Size/specialization decided: **deferred** — ADR-019. Keep turbo; the
+      20/20 transcription AC moves to Stage 8; language UI moves to Stage 7.
+- [x] Research recorded: `docs/research/asr-size-en-fa.md` (parameter
+      breakdown, smaller-model evidence, Theta, time budget).
 
 ## Stage 4 — optimize + clean the voice path
 
 - [x] One `warm` contract; shared sidecar engine; one timeout policy.
 - [x] Kill hung sidecars on timeout (caller-triggered child kill).
-- [ ] Reuse temp WAV paths / avoid disk on partials where possible.
 - [x] `playLoop` timeout + `audio.play()` rejection handling (no stuck orb).
 - [x] `cargo clippy -D warnings` clean; `cargo build --release` green.
-- [ ] Remove remaining stale docs/leftovers; release size check.
-      → AC: no warnings; no orphaned children; stuck-audio regression test.
+- Temp-WAV reuse and stale-doc cleanup moved to Stage 8 (not worth a pass
+  before the UI work).
 
 ## Stage 5 — focus store + day tools
 
@@ -95,11 +93,24 @@
 
 - [ ] Tauri global shortcut; in-app PTT fallback; Wayland caveat.
 - [ ] HUD, day panel, focus strip, text input.
-      → AC: invoke from another app; day panel updates from voice; timer runs.
+- [ ] ASR language control in the UI (`en`/`fa`/`auto`); show detected
+      language. Ride-along: `beam_size=1`, `hotwords` for Kokoro/Cilla/Hinata
+      and day/focus words.
+      → AC: invoke from another app; day panel updates from voice; timer runs;
+      a wrong-language turn is fixable from the UI.
 
 ## Stage 8 — EN/FA e2e + packaging
 
+- [ ] Real eval set: 200 self-recorded EN+FA utterances with references
+      (casual speech included). Baseline turbo before any change.
+      → AC: 20/20 EN + 20/20 FA commands transcribe; ASR p50 recorded.
 - [ ] Command matrix: add/list/complete task, remember/recall, alarm, day
       query, focus; English + Persian.
 - [ ] First-audio median ≤ 2.5 s; packaged app launches; models download.
-      → AC: 20/20 EN + 20/20 FA pass; no orphaned sidecars.
+- [ ] Fix the release-mode black window (dev build needs WebKit flags on this
+      NVIDIA/Wayland box) — a packaged build must render.
+- [ ] Bundling: Cilla `.venv`/`model/` and Kokoros env paths.
+      → AC: EN and FA replies are audible; first audio ≤ 900 ms; no orphaned
+      sidecars; missing Cilla model gives a clear error.
+- [ ] Cleanup: reuse temp WAV paths, remove stale docs, release size check.
+      → AC: no warnings; no orphaned children; stuck-audio regression test.

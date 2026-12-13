@@ -168,6 +168,32 @@ bf16 autocast, gradient checkpointing, batch 2–4) — the `givia` fine-tune
 was done on a single 12 GB 3060 in ~13 h for 260 h of audio, two epochs.
 Otherwise rent a 24–48 GB GPU for a day.
 
+## 7. Time budget on this machine (documented for the decision)
+
+Hardware: RTX 3080 **Laptop** 8 GB, 16 cores, 31 GB RAM (~4 GB free in normal
+use). The 8 GB is the real constraint: an 809 M fine-tune needs bf16 weights
++ 8-bit AdamW + gradient checkpointing ≈ 4.8 GB of state, leaving room for a
+batch of 1–2 with gradient accumulation. llama.cpp (5.85 GB) and the Docker
+RAM must be stopped. Laptop thermals add ~15 % to sustained runs.
+
+| Target | GPU wall-clock | Active work | Elapsed |
+|---|---|---|---|
+| Runtime knobs only | — | 2–3 h | same day |
+| Eval set, 200 real EN/FA utterances | — | 1–2 h | day 1 |
+| Bilingual EN+FA turbo fine-tune, 500 h, 2 epochs | 20–28 h | 8–12 h | 2–4 days |
+| GGUF Q5/Q4 profile + integration | ~1 h | 4–6 h | +1 day |
+| Pseudo-label 500 h with the tuned turbo | 8–12 h | 1–2 h | +1 day |
+| Encoder 32→16 + vocab prune student, **2–3 attempts** | 12–16 h each | 15–20 h | +1.5–2 weeks |
+| CT2 conversion, integration, eval | ~1 h | 4–6 h | +2 days |
+
+Totals: **3–5 days** for "better than today" (fine-tune + quant + knobs);
+**3–4 weeks** for a genuinely smaller ~450 M model, with 60–70 % confidence it
+matches turbo on real commands. A rented 24 GB GPU cuts the GPU wall-clock
+roughly in half for ~$25–40.
+
+**Decision: deferred** — see `docs/decisions/ADR-019-defer-asr-optimization.md`.
+The app is incomplete where it matters daily; the model is good enough.
+
 ## Sources
 
 - Theta: https://weightspacelabs.ai/theta/ · https://github.com/weightspacelabs/theta

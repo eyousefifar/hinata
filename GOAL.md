@@ -74,5 +74,5 @@ what is on my plate and helps me get through it.
 ## Current stage
 
 See [STATE.md](STATE.md). The ladder lives in [TODO.md](TODO.md):
-design → ASR benchmark/swap → TTS router → focus store/tools → agent context
-→ global hotkey/day UI → e2e.
+design → ASR/TTS settled (model sizing deferred, ADR-019) → focus
+store/tools → agent context → global hotkey/day UI → e2e.
