@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="260" viewBox="0 0 1600 260" fill="none" role="img" aria-label="Hinata — A private, active voice assistant for your day, tasks, and focus.">
+  <defs>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.25" fill="#1D2A38"/>
+    </pattern>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#F2A65A" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#F2A65A" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#F2A65A" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#5CD1C2" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#5CD1C2" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1600" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F2A65A" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#F2A65A" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#5CD1C2" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="260" fill="#0A0E13"/>
+  <rect x="0" y="0" width="1120" height="260" fill="url(#dots)" opacity="0.75"/>
+  <rect x="1120" y="0" width="480" height="260" fill="#0D131A"/>
+  <rect x="1120" y="0" width="480" height="260" fill="url(#dots)" opacity="0.5"/>
+  <line x1="1120" y1="0" x2="1120" y2="260" stroke="#22303F" stroke-width="1"/>
+  <circle cx="1335" cy="130" r="250" fill="url(#glow)"/>
+  <circle cx="1335" cy="130" r="150" fill="url(#glow2)"/>
+
+  <g>
+    <rect x="72" y="48" width="9" height="9" fill="#F2A65A"/>
+    <text x="94" y="58" font-family="'Fira Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="15" font-weight="500" fill="#F2A65A" letter-spacing="3.2">07 / VOICE ASSISTANT</text>
+    <text x="70" y="133" font-family="'Fira Sans', system-ui, -apple-system, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="66" font-weight="700" fill="#EEF3F8" letter-spacing="0.2">Hinata</text>
+    <text x="72" y="180" font-family="'Fira Sans', system-ui, -apple-system, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="23" font-weight="400" fill="#8A99AA">A private, active voice assistant for your day, tasks, and focus.</text>
+    <text x="72" y="222" font-family="'Fira Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="500" fill="#5A6877" letter-spacing="2.2">TAURI  ·  RUST  ·  WHISPER  ·  KOKORO  ·  CILLA</text>
+  </g>
+
+  <g transform="translate(1150,45)">
+    
+    <!-- sun ring -->
+    <circle cx="190" cy="86" r="72" stroke="#5CD1C2" stroke-width="1.6" fill="none" opacity="0.45" stroke-dasharray="2 8"/>
+    <path d="M 132 36 A 72 72 0 0 1 256 42" stroke="#F2A65A" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+    <circle cx="190" cy="86" r="84" stroke="#22303F" stroke-width="1.2" fill="none" opacity="0.7"/>
+    <!-- waveform -->
+    <rect x="104.0" y="77.0" width="5" height="18" rx="2.5" fill="#5CD1C2" opacity="0.55"/><rect x="114.4" y="69.0" width="5" height="34" rx="2.5" fill="#5CD1C2" opacity="0.55"/><rect x="124.8" y="60.0" width="5" height="52" rx="2.5" fill="#5CD1C2" opacity="0.55"/><rect x="135.2" y="48.0" width="5" height="76" rx="2.5" fill="#5CD1C2" opacity="0.55"/><rect x="145.6" y="57.0" width="5" height="58" rx="2.5" fill="#F2A65A" opacity="0.55"/><rect x="156.0" y="38.0" width="5" height="96" rx="2.5" fill="#F2A65A" opacity="0.95"/><rect x="166.4" y="52.0" width="5" height="68" rx="2.5" fill="#F2A65A" opacity="0.95"/><rect x="176.8" y="30.0" width="5" height="112" rx="2.5" fill="#F2A65A" opacity="0.95"/><rect x="187.2" y="44.0" width="5" height="84" rx="2.5" fill="#F2A65A" opacity="0.95"/><rect x="197.6" y="26.0" width="5" height="120" rx="2.5" fill="#F2A65A" opacity="0.95"/><rect x="208.0" y="55.0" width="5" height="62" rx="2.5" fill="#F2A65A" opacity="0.95"/><rect x="218.4" y="40.0" width="5" height="92" rx="2.5" fill="#F2A65A" opacity="0.95"/><rect x="228.8" y="64.0" width="5" height="44" rx="2.5" fill="#F2A65A" opacity="0.55"/><rect x="239.2" y="56.0" width="5" height="60" rx="2.5" fill="#5CD1C2" opacity="0.55"/><rect x="249.6" y="71.0" width="5" height="30" rx="2.5" fill="#5CD1C2" opacity="0.55"/><rect x="260.0" y="65.0" width="5" height="42" rx="2.5" fill="#5CD1C2" opacity="0.55"/><rect x="270.4" y="76.0" width="5" height="20" rx="2.5" fill="#5CD1C2" opacity="0.55"/>
+    <!-- mic node -->
+    <circle cx="190" cy="86" r="13" fill="#101821" stroke="#F2A65A" stroke-width="2.2"/>
+    <circle cx="190" cy="86" r="4.2" fill="#F2A65A"/>
+    <!-- flanking dots -->
+    <circle cx="62" cy="86" r="3" fill="#5CD1C2" opacity="0.7"/>
+    <circle cx="318" cy="86" r="3" fill="#5CD1C2" opacity="0.7"/>
+    <circle cx="84" cy="56" r="2" fill="#5A6877"/>
+    <circle cx="300" cy="116" r="2" fill="#5A6877"/>
+  </g>
+
+  <rect x="0" y="256" width="1600" height="4" fill="url(#bar)"/>
+  <rect x="0" y="259" width="1600" height="1" fill="#22303F" opacity="0.7"/>
+</svg>
